@@ -66,7 +66,7 @@ test("harden verdict: needs well-formed gates and a clean repro.py; readiness is
 	updateTask(t.tasks, { ...createTask(t.tasks, "G1 stress", "d", { focus: h.key }), status: "done" });
 	let exit = 1;
 	const runs: string[] = [];
-	const tool = focusVerdictTool(t, h, async (code) => (runs.push(code), { exitCode: exit, output: `out ${exit}`, timedOut: false }));
+	const tool = focusVerdictTool(t, h, async (code) => (runs.push(code), { exitCode: exit, output: `out ${exit}`, stdout: `out ${exit}`, stderr: "", timedOut: false }));
 	const call = (p: object) => tool.execute("id", p as never, undefined, undefined, {} as never);
 	const holds = { outcome: "holds", summary: why("all gates passed"), sources: [PAPER] };
 	const dir = join(t.dir, hardenDir(h.key));
@@ -102,7 +102,7 @@ test("harden verdict: a narrowed claim with a deferred gate is recorded but not 
 	writeFileSync(join(t.dir, hardenDir(h.key), "repro.py"), "print(1)");
 	novelty(t, target, h.key);
 	writeFileSync(h.state, `${gatesText(ids).replace(/- G5.*/, "- G5 mechanism: no derivation found [needs-human]")}\n## Verdict\nholds with limits`);
-	const tool = focusVerdictTool(t, h, async () => ({ exitCode: 0, output: "1", timedOut: false }));
+	const tool = focusVerdictTool(t, h, async () => ({ exitCode: 0, output: "1", stdout: "1", stderr: "", timedOut: false }));
 	const p = { outcome: "holds_with_limits", summary: why("attack B beats it"), narrowedTitle: "Narrowed law", narrowedClaim: "law L holds for attack A is the claim under test", sources: [PAPER], refutedBy: [ids[1]] };
 	const r = await tool.execute("id", p as never, undefined, undefined, {} as never);
 	assert.match(out(r), /Paper-ready: no \(G5 deferred\)/);

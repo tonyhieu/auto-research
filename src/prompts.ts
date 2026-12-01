@@ -119,6 +119,8 @@ export const hardenArtifactNote = (key: string) => `
 - HARDEN mode. An artifact task writes ${hardenDir(key)}/repro.py with the write tool: one self-contained script that
   regenerates every headline number of the claim with fixed seeds, reads only /data, and finishes in under 15 minutes.
   Run its code with python_run, then record a finding whose experiment.results lists the numbers it prints.
+  Print each number with a descriptive label; no finding ids and no "claimed" columns (the pre-print writer compares).
+  Print timings to stderr, so stdout is the same on every run.
 - arxiv_search and crossref_search cover arXiv and journal/proceedings literature that paper_search misses; use them
   for prior work, including adjacent fields. Their ids (arXiv:<id>, DOI:<doi>) work as sources and with paper_details.`;
 

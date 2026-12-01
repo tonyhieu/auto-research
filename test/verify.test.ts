@@ -245,7 +245,7 @@ test("python_run: per-agent sandbox budget clamps timeouts and refuses once used
 		const run = async (_code: string, sec = 60) => {
 			timeouts.push(sec);
 			clock += sec * 1000; // each run uses its full timeout
-			return { exitCode: 0, output: "ok", timedOut: false };
+			return { exitCode: 0, output: "ok", stdout: "ok", stderr: "", timedOut: false };
 		};
 		const runs: number[] = [];
 		const tool = makePythonTool({ maxSec: 900, budgetSec: 1000, onRun: (s) => runs.push(s), run });
@@ -265,7 +265,7 @@ test("python_run: concurrent calls reserve budget before awaiting", async () => 
 	const run = async (_code: string, sec = 60) => {
 		timeouts.push(sec);
 		await new Promise((r) => setImmediate(r));
-		return { exitCode: 0, output: "ok", timedOut: false };
+		return { exitCode: 0, output: "ok", stdout: "ok", stderr: "", timedOut: false };
 	};
 	const tool = makePythonTool({ maxSec: 900, budgetSec: 100, run });
 	assert.equal(tool.executionMode, "sequential");

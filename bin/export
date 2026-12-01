@@ -1,0 +1,4 @@
+#!/bin/sh
+# Entry point: export <harden key> [-o dir] [-l license] [--force] [--no-verify]. Writes a standalone repro bundle.
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+exec "$DIR/node_modules/.bin/tsx" "$DIR/src/export.ts" "$@"

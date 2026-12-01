@@ -239,3 +239,6 @@ driver-spec.*
 
 # built datasets (bin/datasets build)
 /data/
+
+# repro bundles (bin/export)
+exports/

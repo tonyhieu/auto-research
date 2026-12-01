@@ -279,7 +279,7 @@ export function makePythonTool({ maxSec = 300, budgetSec = Infinity, onRun, data
 
 
 /** Sandbox cap for the harden verdict's rerun of repro.py. */
-const REPRO_SEC = 900;
+export const REPRO_SEC = 900;
 
 /** Room for the "Focus fx-... verdict: <outcome>. " prefix within the rationale limit. */
 const SUMMARY_MAX = RATIONALE_MAX - 100;

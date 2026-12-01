@@ -201,7 +201,7 @@ test("controller: builds opted-in datasets at start, stops on a build error, and
 	assert.ok(logs.some((l) => l === "error: dataset covtype failed to build: boom"));
 
 	const seen: unknown[] = [];
-	const tool = makePythonTool({ datasets: ["covtype"], run: async (_c, _t, o) => (seen.push(o), { exitCode: 0, output: "ok", timedOut: false }) });
+	const tool = makePythonTool({ datasets: ["covtype"], run: async (_c, _t, o) => (seen.push(o), { exitCode: 0, output: "ok", stdout: "ok", stderr: "", timedOut: false }) });
 	await tool.execute("id", { code: "print(1)" } as never, undefined, undefined, {} as never);
 	assert.deepEqual(seen, [{ datasets: ["covtype"] }]);
 });
