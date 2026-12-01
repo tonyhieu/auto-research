@@ -30,7 +30,10 @@ export function ensureSandboxImage(): string | undefined {
 
 export interface PythonResult {
 	exitCode: number | null;
+	/** stdout then stderr, trimmed and clipped unless `clip: false`. */
 	output: string;
+	stdout: string;
+	stderr: string;
 	timedOut: boolean;
 }
 
@@ -39,9 +42,11 @@ const clip = (s: string) => (s.length > MAX_OUTPUT ? `${s.slice(0, MAX_OUTPUT)}\
 export interface RunOptions {
 	/** Registry names mounted read-only under /data; nothing is mounted by default. */
 	datasets?: string[];
+	/** Clip `output` at MAX_OUTPUT chars (default); stdout and stderr are never clipped. */
+	clip?: boolean;
 }
 
-export function runPython(code: string, timeoutSec = 60, { datasets = [] }: RunOptions = {}): Promise<PythonResult> {
+export function runPython(code: string, timeoutSec = 60, { datasets = [], clip: doClip = true }: RunOptions = {}): Promise<PythonResult> {
 	const name = `ar-py-${randomUUID().slice(0, 8)}`;
 	const args = [
 		"run", "--rm", "-i", "--name", name,
@@ -58,7 +63,8 @@ export function runPython(code: string, timeoutSec = 60, { datasets = [] }: RunO
 			clearTimeout(timer);
 			live.delete(name);
 			const exitCode = err ? ((err as { code?: number }).code ?? null) : 0;
-			resolve({ exitCode: typeof exitCode === "number" ? exitCode : null, output: clip(`${stdout}${stderr ? `\n[stderr]\n${stderr}` : ""}`.trim()), timedOut });
+			const output = `${stdout}${stderr ? `\n[stderr]\n${stderr}` : ""}`.trim();
+			resolve({ exitCode: typeof exitCode === "number" ? exitCode : null, output: doClip ? clip(output) : output, stdout, stderr, timedOut });
 		});
 		const timer = setTimeout(() => {
 			timedOut = true;
