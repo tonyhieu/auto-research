@@ -18,7 +18,7 @@ test("withCanonicalConstraints drops a drafted constraints section and appends t
 	const drafted = `${body}\n\n## Constraints\n- we have a GPU cluster and ImageNet`; // a hallucinated constraint
 	const out = withCanonicalConstraints(drafted);
 	assert.ok(!out.includes("GPU cluster and ImageNet"), "drafted constraints removed");
-	assert.ok(out.includes("20 Newsgroups") && out.includes("Covertype"), "canonical constraints appended");
+	assert.ok(out.includes("CPU-only") && out.includes("Sandbox data section"), "canonical constraints appended");
 });
 
 test("duplicateOf catches slug collisions and near-duplicate titles", () => {
@@ -32,7 +32,7 @@ test("validateBrief rejects thin, duplicate, or oversized briefs and injects con
 	assert.equal(validateBrief("Diversity-weighted synthetic data", body, existing).ok, false, "duplicate");
 	assert.equal(validateBrief("New angle", "too short", existing).ok, false, "thin brief");
 	const v = validateBrief("Noise-robust rebalancing", body, existing);
-	assert.ok(v.ok && v.slug === "noise-robust-rebalancing" && v.brief.includes("20 Newsgroups"));
+	assert.ok(v.ok && v.slug === "noise-robust-rebalancing" && v.brief.includes("CPU-only"));
 });
 
 test("validateSelect: work must name an existing slug; new-topic must pass the brief check", () => {

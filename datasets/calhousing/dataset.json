@@ -1,0 +1,10 @@
+{
+  "name": "calhousing",
+  "files": {
+    "calhousing.npz": "6630c6d46187653804a89249ad2aeb72e2c8740af2f9b42c6d29e82ade3eba80"
+  },
+  "description": "`/data/calhousing.npz` holds California housing (20,640 block groups) as `X` (8 features, standardized, float32), `y` (4 balanced classes, the quartiles of median house value), `target` (median house value in $100k, 0.15-5.0, float32), `feature_names` (MedInc, HouseAge, AveRooms, AveBedrms, Population, AveOccup, Latitude, Longitude). Use `target` for regression and `y` for classification.",
+  "source": "https://www.dcc.fc.up.pt/~ltorgo/Regression/cal_housing.html",
+  "license": "unspecified (StatLib, distributed for research use)",
+  "citation": "Pace, R. K., & Barry, R. (1997). Sparse spatial autoregressions. Statistics & Probability Letters, 33(3), 291-297. https://doi.org/10.1016/S0167-7152(96)00140-X"
+}

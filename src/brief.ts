@@ -2,6 +2,7 @@
 // (so a drafted brief cannot invent datasets), enforce the length cap, and reject near-duplicates.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { checkNames, loadRegistry, type Registry } from "./datasets.ts";
 import { BRIEF_CAP, REPO_ROOT, slugify } from "./topic.ts";
 
 const CONSTRAINTS_FILE = join(REPO_ROOT, "briefs", "_constraints.md");
@@ -35,9 +36,10 @@ export function duplicateOf(title: string, existing: { slug: string; title: stri
 	return hit?.slug;
 }
 
-export type BriefCheck = { ok: true; brief: string; slug: string } | { ok: false; error: string };
+export type BriefCheck = { ok: true; brief: string; slug: string; datasets: string[] } | { ok: false; error: string };
 
-export function validateBrief(title: string, brief: string, existing: { slug: string; title: string }[]): BriefCheck {
+/** `datasets` is untrusted (analyst JSON or a queue line): it must be a list of registry names; missing means none. */
+export function validateBrief(title: string, brief: string, existing: { slug: string; title: string }[], datasets: unknown = [], reg: Registry = loadRegistry()): BriefCheck {
 	const t = title.trim();
 	if (!t) return { ok: false, error: "new topic needs a title" };
 	const dup = duplicateOf(t, existing);
@@ -45,5 +47,11 @@ export function validateBrief(title: string, brief: string, existing: { slug: st
 	const full = withCanonicalConstraints(brief.trim());
 	if (full.length > BRIEF_CAP) return { ok: false, error: `brief is ${full.length} chars; limit is ${BRIEF_CAP}` };
 	if (brief.trim().length < 200) return { ok: false, error: "brief is too thin; give a question, prior work, and a method" };
-	return { ok: true, brief: full, slug: slugify(t) };
+	if (!Array.isArray(datasets) || !datasets.every((d) => typeof d === "string")) return { ok: false, error: "datasets must be a list of dataset names" };
+	try {
+		checkNames(datasets, reg);
+	} catch (e) {
+		return { ok: false, error: (e as Error).message };
+	}
+	return { ok: true, brief: full, slug: slugify(t), datasets: [...new Set(datasets)] };
 }

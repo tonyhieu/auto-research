@@ -36,8 +36,8 @@ import {
 } from "./prompts.ts";
 import { promoteToMemory } from "./memory.ts";
 import { noveltyVerdict, runNoveltyFanout } from "./novelty.ts";
-import { ensureSandboxImage } from "./sandbox.ts";
-import type { TopicPaths } from "./topic.ts";
+import { ensureDatasets, ensureSandboxImage } from "./sandbox.ts";
+import { topicDatasets, type TopicPaths } from "./topic.ts";
 import { BASE_CHECKS, focusVerdictTool, ledgerTools, litTools, makePythonTool, s2Paper, trackFetches, s2Search, searchTool, stateTool, taskTools, verifyTool } from "./tools.ts";
 import { UsageAuthError, type UsageProbe } from "./usage.ts";
 
@@ -70,6 +70,8 @@ export interface ControllerOptions {
 	run?: typeof realRunAgent;
 	sleep?: (ms: number) => Promise<void>;
 	sandboxCheck?: () => string | undefined;
+	/** Builds missing opted-in datasets; returns the build error. */
+	datasetsCheck?: (names: string[]) => string | undefined;
 	promote?: typeof promoteToMemory;
 }
 
@@ -130,12 +132,19 @@ export async function runController(o: ControllerOptions): Promise<{ agentsRun: 
 		return { agentsRun: 0 };
 	}
 	if (sandboxError) log(`warning: ${sandboxError}; python_run disabled`);
+	// Every agent and the harden rerun see the same datasets; a failed build stops the run instead of dropping data.
+	const datasets = topicDatasets(topic);
+	const datasetsError = !sandboxError && datasets.length ? (o.datasetsCheck ?? ensureDatasets)(datasets) : undefined;
+	if (datasetsError) {
+		log(`error: ${datasetsError}`);
+		return { agentsRun: 0 };
+	}
 	/** A fresh python_run per agent, so each agent gets its own sandbox time budget. */
 	const sandboxLimits = focus ? { maxSec: FOCUS_PYTHON_SEC, budgetSec: FOCUS_SANDBOX_BUDGET_SEC } : { maxSec: 300, budgetSec: SANDBOX_BUDGET_SEC };
-	const compute = (onRun?: (sec: number) => void) => (sandboxError ? [] : [makePythonTool({ ...sandboxLimits, onRun })]);
+	const compute = (onRun?: (sec: number) => void) => (sandboxError ? [] : [makePythonTool({ ...sandboxLimits, onRun, datasets })]);
 	const sandboxLine = (sec: number) => (sec ? `; sandbox ${Math.round(sec)}s` : "");
 	const stateFile = focus?.state ?? topic.orchestratorState;
-	const verdictTool = focus && focusVerdictTool(topic, focus);
+	const verdictTool = focus && focusVerdictTool(topic, focus, undefined, datasets);
 	/** Tasks belonging to this run's mode: the focus run's own, or untagged breadth tasks. */
 	const inScope = (t: Task) => t.focus === focus?.key;
 	/** Harden runs add arXiv/Crossref search; `onSearch` counts toward a verifier's novelty minimum. */

@@ -9,7 +9,8 @@ import { recordRunEnd, recordRunStart } from "./runs.ts";
 import { setPaperCache } from "./s2.ts";
 import { claimErrors } from "./schema.ts";
 import { killAllSandboxes } from "./sandbox.ts";
-import { acquireLock, BRIEF_CAP, ensureTopic, readBrief, REPO_ROOT, slugify } from "./topic.ts";
+import { checkNames, loadRegistry, parseDatasetsFlag } from "./datasets.ts";
+import { acquireLock, BRIEF_CAP, ensureTopic, readBrief, REPO_ROOT, setTopicDatasets, slugify, topicDatasets } from "./topic.ts";
 import { UsageProbe } from "./usage.ts";
 
 const envFile = join(REPO_ROOT, ".env");
@@ -23,6 +24,7 @@ const { values } = parseArgs({
 		brief: { type: "string", short: "b" },
 		focus: { type: "string", short: "f" },
 		harden: { type: "string" },
+		datasets: { type: "string", short: "d" },
 	},
 });
 
@@ -59,7 +61,7 @@ if (hardenId !== undefined) {
 const windows = Number(values.windows);
 const concurrency = Number(values.concurrency);
 if (!values.topic || !(windows >= 1) || !(concurrency >= 1)) {
-	console.error('usage: research -t "Topic" [-n windows] [-c concurrent subagents] [-b brief.md] [-f <finding id> | -f "hypothesis"]');
+	console.error('usage: research -t "Topic" [-n windows] [-c concurrent subagents] [-b brief.md] [-d name,...|none] [-f <finding id> | -f "hypothesis"]');
 	process.exit(2);
 }
 
@@ -117,6 +119,16 @@ process.on("exit", (code) => {
 });
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(130));
 
+// -d replaces the topic's dataset list; written under the lock so a running process never sees it change.
+try {
+	const registry = loadRegistry();
+	if (values.datasets !== undefined) setTopicDatasets(topic, parseDatasetsFlag(values.datasets, registry));
+	checkNames(topicDatasets(topic), registry);
+} catch (e) {
+	console.error(e instanceof Error ? e.message : String(e));
+	process.exit(2);
+}
+
 mkdirSync(join(topic.dir, "logs"), { recursive: true });
 const logFile = join(topic.dir, "logs", `run-${new Date().toISOString().replace(/[:.]/g, "-")}.log`);
 const log = (line: string) => {
@@ -126,6 +138,7 @@ const log = (line: string) => {
 };
 
 log(`topic=${topic.slug} windows=${windows} concurrency=${concurrency} log=${logFile}`);
+log(`datasets: ${topicDatasets(topic).join(", ") || "none (pass -d name,...)"}`);
 let focus: ReturnType<typeof resolveFocus> | undefined;
 if (hardenId) focus = resolveFocus(topic, hardenId, "harden");
 else if (target) focus = resolveFocus(topic, target);

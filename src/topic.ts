@@ -22,6 +22,8 @@ export interface TopicPaths {
 	runs: string;
 	/** Append-only Semantic Scholar metadata cache, one line per paper. */
 	papers: string;
+	/** topic.json: slug, real title, created, and the opted-in `datasets`. */
+	meta: string;
 }
 
 export function slugify(topic: string): string {
@@ -50,6 +52,7 @@ export function ensureTopic(title: string, root = join(REPO_ROOT, "topics")): To
 		brief: join(dir, "brief.md"),
 		runs: join(dir, "state", "runs.jsonl"),
 		papers: join(dir, "papers.jsonl"),
+		meta: join(dir, "topic.json"),
 	};
 	for (const d of [p.memory, p.state, p.tasks, p.notes, p.reports]) mkdirSync(d, { recursive: true });
 	for (const f of [p.ledger, p.verifications]) if (!existsSync(f)) writeFileSync(f, "");
@@ -57,9 +60,24 @@ export function ensureTopic(title: string, root = join(REPO_ROOT, "topics")): To
 		writeFileSync(p.orchestratorState, `# Orchestrator state: ${title}\n\n(no epochs run yet)\n`);
 	}
 	// The real title (the slug is lossy), so other tools can start runs on this topic.
-	const meta = join(dir, "topic.json");
-	if (!existsSync(meta)) writeFileSync(meta, JSON.stringify({ slug, title, created: new Date().toISOString() }, null, 2) + "\n");
+	if (!existsSync(p.meta)) writeFileSync(p.meta, JSON.stringify({ slug, title, created: new Date().toISOString() }, null, 2) + "\n");
 	return p;
+}
+
+/** The topic's opted-in dataset names; a missing or empty list means none (strict opt-in). */
+export function topicDatasets(t: TopicPaths): string[] {
+	try {
+		const d = JSON.parse(readFileSync(t.meta, "utf8")).datasets;
+		return Array.isArray(d) ? d.filter((x): x is string => typeof x === "string") : [];
+	} catch {
+		return [];
+	}
+}
+
+/** Replace the topic's dataset list in topic.json, keeping its other fields. */
+export function setTopicDatasets(t: TopicPaths, datasets: string[]): void {
+	const meta = JSON.parse(readFileSync(t.meta, "utf8"));
+	writeFileSync(t.meta, JSON.stringify({ ...meta, datasets }, null, 2) + "\n");
 }
 
 /** Briefs go into every agent's system prompt, so keep them bounded. */

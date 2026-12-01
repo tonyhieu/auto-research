@@ -1,0 +1,10 @@
+{
+  "name": "covtype",
+  "files": {
+    "covtype.npz": "20b6b19ac169b8463d792e5aeb1138b2914e7e2e32cd1fb9b68039b607241ab5"
+  },
+  "description": "`/data/covtype.npz` holds UCI Covertype (581,012 rows) as `X_num` (10 continuous features, standardized, float32), `wild` (4 wilderness areas), `soil` (40 soil types), `y` (7 forest cover types with natural priors 36.5/48.8/6.2/0.47/1.6/3.0/3.5%), `num_names`, `class_names`. The rarest class, cottonwood_willow (2,747 rows), occurs only in wilderness area 3. A logistic fit on 20k rows takes about 15 s in the sandbox, so keep pools to tens of thousands of rows.",
+  "source": "https://archive.ics.uci.edu/dataset/31/covertype",
+  "license": "CC BY 4.0",
+  "citation": "Blackard, J. (1998). Covertype. UCI Machine Learning Repository. https://doi.org/10.24432/C50K5N"
+}

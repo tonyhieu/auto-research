@@ -1,0 +1,4 @@
+#!/bin/sh
+# Dataset cache: datasets list | datasets build <name...|--all> [--lock] | datasets verify [name...]
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+exec "$DIR/node_modules/.bin/tsx" "$DIR/src/datasets-cli.ts" "$@"

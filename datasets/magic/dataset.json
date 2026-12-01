@@ -1,0 +1,10 @@
+{
+  "name": "magic",
+  "files": {
+    "magic.npz": "1db37e6dad1222af875e9dd0cac50c92ed4049676b09e3c38e6a29c02ac69468"
+  },
+  "description": "`/data/magic.npz` holds UCI MAGIC Gamma Telescope (19,020 rows) as `X` (10 continuous image features, standardized, float32), `y` (2 classes: gamma 64.8%, hadron 35.2%), `class_names`.",
+  "source": "https://archive.ics.uci.edu/dataset/159/magic+gamma+telescope",
+  "license": "CC BY 4.0",
+  "citation": "Bock, R. (2004). MAGIC Gamma Telescope. UCI Machine Learning Repository. https://doi.org/10.24432/C52C8B"
+}

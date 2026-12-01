@@ -236,3 +236,6 @@ front-end-drafts/
 bug-squash.*
 ui-spec.*
 driver-spec.*
+
+# built datasets (bin/datasets build)
+/data/
