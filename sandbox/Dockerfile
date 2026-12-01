@@ -7,6 +7,9 @@ RUN mkdir /data && python /tmp/prep_20ng.py && chmod -R a+rX /data
 # UCI Covertype (581k rows, 7 long-tailed classes), also fetched at build time.
 COPY prep_covtype.py /tmp/prep_covtype.py
 RUN python /tmp/prep_covtype.py && chmod -R a+rX /data
+# MAGIC gamma, California housing (price-quartile classes), Fashion-MNIST: extra datasets for cross-dataset checks.
+COPY prep_extra.py /tmp/prep_extra.py
+RUN python /tmp/prep_extra.py && chmod -R a+rX /data
 RUN useradd -m -u 10001 agent
 USER agent
 WORKDIR /work

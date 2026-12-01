@@ -200,6 +200,29 @@ def test_allowed_hosts_env(client, monkeypatch):
     assert client.post("/api/render", json=body, headers={"Origin": "http://localhost:8765"}).status_code == 200, "localhost still allowed"
 
 
+def test_tailnet_host_allowed_by_default(client):
+    ts = "binguston.tail1901fb.ts.net"
+    headers = {"Host": f"{ts}:8765", "Origin": f"https://{ts}:8765"}
+    assert client.post("/api/render", json={"md": "x"}, headers=headers).status_code == 200
+
+
+def test_preprint_list_and_view(client, topics, monkeypatch):  # noqa: F811
+    d = topics.parent / "pre-prints" / SLUG
+    monkeypatch.setattr(runs, "PREPRINTS", d.parent)
+    assert client.get(f"/api/topics/{SLUG}/preprints").json() == []
+    d.mkdir(parents=True)
+    (d / "pre-print-2026-11-24T133714.md").write_text("# Old")
+    (d / "pre-print-2026-11-24T205551.md").write_text("# New\n\n$x^2$ and f-89abcdef")
+    (d / "notes.md").write_text("not a pre-print")
+    names = [p["name"] for p in client.get(f"/api/topics/{SLUG}/preprints").json()]
+    assert names == ["pre-print-2026-11-24T205551.md", "pre-print-2026-11-24T133714.md"], "newest first"
+    r = client.get(f"/api/topics/{SLUG}/preprints/pre-print-2026-11-24T205551.md").json()
+    assert r["group"] == "preprints" and "<h1>New</h1>" in r["html"] and 'class="math' in r["html"]
+    assert client.get(f"/api/topics/{SLUG}/preprints/notes.md").status_code == 404
+    assert client.get(f"/api/topics/{SLUG}/preprints/..%2F..%2Fsecret.md").status_code == 404
+    assert client.get("/api/topics/nope/preprints").status_code == 404
+
+
 def test_render_preview(client):
     r = client.post("/api/render", json={"md": "# Goals\n\n<b>x</b> | a |\n"})
     assert r.status_code == 200 and "<h1>Goals</h1>" in r.json()["html"] and "&lt;b&gt;" in r.json()["html"]

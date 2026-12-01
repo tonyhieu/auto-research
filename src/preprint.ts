@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { runAgent } from "./agent.ts";
-import { claimTreeIds, FINDING_ID, type Focus } from "./focus.ts";
+import { claimTreeIds, FINDING_ID, hardenDir, type Focus } from "./focus.ts";
 import { focusTaskIds, listTasks, loadFindings } from "./ledger.ts";
 import { preprintPrompt, preprintSystem } from "./prompts.ts";
 import { setPaperCache } from "./s2.ts";
@@ -62,6 +62,13 @@ const relatedIds = new Set([
 relatedIds.delete(main.id);
 const related = all.filter((f) => relatedIds.has(f.id));
 
+// A harden run leaves gates.json and repro.out; the writer reports the gates and checks numbers against repro.out.
+const hardenPath = focus ? join(topic.dir, hardenDir(focus.key)) : undefined;
+const harden =
+	hardenPath && existsSync(join(hardenPath, "gates.json"))
+		? { gates: readFileSync(join(hardenPath, "gates.json"), "utf8"), reproOut: join(hardenPath, "repro.out") }
+		: undefined;
+
 const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, "");
 const out = resolve(values.out ?? join(REPO_ROOT, "pre-prints", topic.slug, `pre-print-${stamp}.md`));
 mkdirSync(dirname(out), { recursive: true });
@@ -76,7 +83,7 @@ const r = await runAgent({
 	cwd: dirname(out),
 	model: MODEL,
 	systemPrompt: preprintSystem(topic),
-	prompt: preprintPrompt({ path: out, slug: topic.slug, main, related, focus }),
+	prompt: preprintPrompt({ path: out, slug: topic.slug, main, related, focus, harden }),
 	builtinTools: ["read", "write", "ls"],
 	tools: [lt.list, lt.get, s2Paper],
 	models: await ModelRuntime.create(),

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Entry point: harden <finding id> [-n windows] [-c concurrency]. The topic is looked up from the finding id.
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+ID="$1"
+[ $# -gt 0 ] && shift
+exec caffeinate -i "$DIR/node_modules/.bin/tsx" "$DIR/src/cli.ts" --harden "$ID" "$@"

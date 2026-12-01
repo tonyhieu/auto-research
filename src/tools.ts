@@ -1,7 +1,10 @@
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { readFileSync, writeFileSync } from "node:fs";
-import { FINDING_ID, SCOPE_TAGS, claimTreeIds, scopeProblems, verdictRecorded, type Focus } from "./focus.ts";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { FINDING_ID, SCOPE_TAGS, claimTreeIds, hardenDir, parseGates, scopeProblems, verdictRecorded, type Focus } from "./focus.ts";
+import { formatHit, searchArxiv, searchCrossref } from "./lit.ts";
+import { g4Problem } from "./novelty.ts";
 import {
 	appendFinding,
 	appendVerification,
@@ -46,6 +49,30 @@ export function searchTool(onSearch?: () => void) {
 			return s2Search.execute(id, p, signal, onUpdate, ctx);
 		},
 	});
+}
+
+/** arxiv_search and crossref_search for harden runs; `onSearch` counts them toward a verifier's novelty minimum. */
+export function litTools(onSearch?: () => void): ToolDefinition[] {
+	const params = Type.Object({
+		query: Type.String({ description: "Keyword query; include adjacent-field terms, e.g. 'additive noise masking record linkage'" }),
+		limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 25, default: 10 })),
+	});
+	const make = (name: string, where: string, search: typeof searchArxiv) =>
+		defineTool({
+			name,
+			label: `${where} search`,
+			description: `Search ${where} for papers. Returns ids usable as ledger sources and with paper_details (${name === "arxiv_search" ? "arXiv:<id>" : "DOI:<doi>"}), title, year, venue, and a truncated abstract.`,
+			parameters: params,
+			async execute(_id, p) {
+				onSearch?.();
+				const hits = await search(p.query, p.limit ?? 10);
+				return text(hits.length ? hits.map(formatHit).join("\n\n") : "No results.");
+			},
+		});
+	return [
+		make("arxiv_search", "arXiv", searchArxiv),
+		make("crossref_search", "Crossref (journals, proceedings, books; strongest for older and non-CS work)", searchCrossref),
+	];
 }
 
 export const s2Search = defineTool({
@@ -249,6 +276,9 @@ export function makePythonTool({ maxSec = 300, budgetSec = Infinity, onRun, run 
 }
 
 
+/** Sandbox cap for the harden verdict's rerun of repro.py. */
+const REPRO_SEC = 900;
+
 /** Room for the "Focus fx-... verdict: <outcome>. " prefix within the rationale limit. */
 const SUMMARY_MAX = RATIONALE_MAX - 100;
 
@@ -260,8 +290,10 @@ const field = <T>(name: string, description: string) => Type.Unsafe<T>({ ...find
  * finding first), plus an optional narrowed claim queued for verification. Once per focus, and only after
  * the focus has finished at least one research task; any outcome but holds must cite settled refuting findings.
  */
-export function focusVerdictTool(topic: TopicPaths, focus: Focus): ToolDefinition {
+export function focusVerdictTool(topic: TopicPaths, focus: Focus, run: typeof runPython = runPython): ToolDefinition {
 	const by = `focus-${focus.key}`;
+	const harden = focus.mode === "harden";
+	const dir = join(topic.dir, hardenDir(focus.key));
 	return defineTool({
 		name: "focus_verdict",
 		label: "Record focus verdict",
@@ -291,6 +323,13 @@ export function focusVerdictTool(topic: TopicPaths, focus: Focus): ToolDefinitio
 					`These items are left untested without an allowed reason; tag each with one of ${SCOPE_TAGS.map((t) => `[${t}]`).join(" ")} if the tools truly cannot test it, otherwise create tasks for them:\n${untagged.map((l) => `  ${l}`).join("\n")}`,
 				);
 			}
+			const { gates, problems: gateProblems } = parseGates(state);
+			if (harden && gateProblems.length) {
+				throw new Error(`Every gate needs a line in ## Gates (judged against the claim being recorded):\n${gateProblems.map((l) => `  ${l}`).join("\n")}`);
+			}
+			// G4 rests on the full-text prior-work check, not on the orchestrator's reading.
+			const g4 = harden ? g4Problem(topic, focus.key, gates.find((g) => g.id === "G4")?.status) : undefined;
+			if (g4) throw new Error(g4);
 			const tasks = listTasks(topic.tasks);
 			if (!tasks.some((t) => t.focus === focus.key && t.type !== "verify" && t.status === "done")) {
 				throw new Error(
@@ -320,6 +359,16 @@ export function focusVerdictTool(topic: TopicPaths, focus: Focus): ToolDefinitio
 			if (p.narrowedClaim && !p.narrowedTitle) throw new Error("narrowedClaim needs a narrowedTitle.");
 			const existing = focus.findingId ?? readFindings(topic.ledger).find((f) => f.author === by && f.claim === focus.target)?.id;
 			if (!existing && !p.targetTitle) throw new Error("The hypothesis is free text, so it becomes a finding: pass targetTitle.");
+			// Last check before any write: the artifact must rerun cleanly in the sandbox.
+			if (harden) {
+				const script = join(dir, "repro.py");
+				if (!existsSync(script)) throw new Error(`No artifact at ${join(hardenDir(focus.key), "repro.py")}. Create an artifact task that writes it.`);
+				const r = await run(readFileSync(script, "utf8"), REPRO_SEC);
+				writeFileSync(join(dir, "repro.out"), r.output);
+				if (r.timedOut || r.exitCode !== 0) {
+					throw new Error(`repro.py ${r.timedOut ? `timed out after ${REPRO_SEC}s` : `exited ${r.exitCode}`}; fix it with an artifact task. Output tail:\n${r.output.slice(-1500)}`);
+				}
+			}
 			// All checks are done; write the target, the narrowed claim, then the verdict that links them.
 			const target =
 				existing ??
@@ -354,9 +403,18 @@ export function focusVerdictTool(topic: TopicPaths, focus: Focus): ToolDefinitio
 				by,
 				focus: { key: focus.key, outcome: p.outcome, ...(narrowed ? { narrowedFindingId: narrowed.id } : {}) },
 			});
-			if (!narrowed) return text(`Recorded ${p.outcome} on ${target}.`);
+			// Readiness is derived, not chosen: the claim survives and every gate passed.
+			const ready = harden && p.outcome !== "fails" && gates.every((g) => g.status === "passed");
+			if (harden) {
+				const record = { outcome: p.outcome, ready, claimId: narrowed?.id ?? target, gates };
+				writeFileSync(join(dir, "gates.json"), JSON.stringify(record, null, 2) + "\n");
+			}
+			const blockers = gates.filter((g) => g.status !== "passed").map((g) => `${g.id} ${g.status}`).join(", ") || "claim fails";
+			let readyNote = "";
+			if (harden) readyNote = ready ? " Paper-ready: yes." : ` Paper-ready: no (${blockers}).`;
+			if (!narrowed) return text(`Recorded ${p.outcome} on ${target}.${readyNote}`);
 			createTask(topic.tasks, `Verify ${narrowed.id}`, narrowed.claim, { type: "verify", findingId: narrowed.id, focus: focus.key });
-			return text(`Recorded ${p.outcome} on ${target}. Narrowed claim recorded as ${narrowed.id}; verification queued.`);
+			return text(`Recorded ${p.outcome} on ${target}. Narrowed claim recorded as ${narrowed.id}; verification queued.${readyNote}`);
 		},
 	});
 }

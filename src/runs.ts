@@ -5,7 +5,7 @@ import type { TopicPaths } from "./topic.ts";
 
 export interface RunStart {
 	pid: number;
-	mode: "breadth" | "focus";
+	mode: "breadth" | "focus" | "harden";
 	focusKey?: string;
 	target?: string;
 	windows: number;

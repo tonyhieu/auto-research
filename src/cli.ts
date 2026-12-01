@@ -1,15 +1,15 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { runController } from "./controller.ts";
 import { FINDING_ID, resolveFocus } from "./focus.ts";
-import { readFindings, resetStaleClaims } from "./ledger.ts";
+import { loadFindings, readFindings, reproducible, resetStaleClaims } from "./ledger.ts";
 import { recordRunEnd, recordRunStart } from "./runs.ts";
 import { setPaperCache } from "./s2.ts";
 import { claimErrors } from "./schema.ts";
 import { killAllSandboxes } from "./sandbox.ts";
-import { acquireLock, BRIEF_CAP, ensureTopic, readBrief, REPO_ROOT } from "./topic.ts";
+import { acquireLock, BRIEF_CAP, ensureTopic, readBrief, REPO_ROOT, slugify } from "./topic.ts";
 import { UsageProbe } from "./usage.ts";
 
 const envFile = join(REPO_ROOT, ".env");
@@ -22,8 +22,40 @@ const { values } = parseArgs({
 		concurrency: { type: "string", short: "c", default: "3" },
 		brief: { type: "string", short: "b" },
 		focus: { type: "string", short: "f" },
+		harden: { type: "string" },
 	},
 });
+
+// Harden: the finding id names the topic, so -t is looked up rather than passed.
+const hardenId = values.harden?.trim();
+if (hardenId !== undefined) {
+	if (!FINDING_ID.test(hardenId) || values.focus || values.topic) {
+		console.error("usage: harden <finding id> [-n windows] [-c concurrent subagents]");
+		process.exit(2);
+	}
+	const topicsDir = join(REPO_ROOT, "topics");
+	const slugs = readdirSync(topicsDir).filter((s) => {
+		const ledger = join(topicsDir, s, "ledger.jsonl");
+		return existsSync(ledger) && readFindings(ledger).some((f) => f.id === hardenId);
+	});
+	if (slugs.length !== 1) {
+		console.error(slugs.length ? `${hardenId} is in several topics: ${slugs.join(", ")}` : `${hardenId} is in no topic ledger`);
+		process.exit(2);
+	}
+	const f = loadFindings(ensureTopic(slugs[0])).find((x) => x.id === hardenId)!;
+	if (f.status !== "verified" || !reproducible(f)) {
+		console.error(`harden needs a verified computational finding; ${hardenId} is ${f.status} ${f.kind ?? "insight"} (use -f for a focus run)`);
+		process.exit(2);
+	}
+	// Agents see the real title (the slug is lossy); a slug title still resolves to the same directory.
+	values.topic = slugs[0];
+	try {
+		const title = JSON.parse(readFileSync(join(topicsDir, slugs[0], "topic.json"), "utf8")).title;
+		if (typeof title === "string" && slugify(title) === slugs[0]) values.topic = title;
+	} catch {
+		// no or unreadable topic.json: keep the slug
+	}
+}
 const windows = Number(values.windows);
 const concurrency = Number(values.concurrency);
 if (!values.topic || !(windows >= 1) || !(concurrency >= 1)) {
@@ -94,11 +126,13 @@ const log = (line: string) => {
 };
 
 log(`topic=${topic.slug} windows=${windows} concurrency=${concurrency} log=${logFile}`);
-const focus = target ? resolveFocus(topic, target) : undefined;
+let focus: ReturnType<typeof resolveFocus> | undefined;
+if (hardenId) focus = resolveFocus(topic, hardenId, "harden");
+else if (target) focus = resolveFocus(topic, target);
 if (focus) log(`focus ${focus.key} (started ${focus.started}): ${focus.target}; state ${focus.state}`);
 runId = recordRunStart(topic, {
 	pid: process.pid,
-	mode: focus ? "focus" : "breadth",
+	mode: focus?.mode ?? (focus ? "focus" : "breadth"),
 	...(focus ? { focusKey: focus.key, target: focus.target } : {}),
 	windows,
 	concurrency,

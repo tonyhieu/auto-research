@@ -10,7 +10,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -25,6 +25,9 @@ STATIC = Path(__file__).resolve().parents[1] / "static"
 # As in src/reports.ts: reports written by the controller's summarize.
 REPORT_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{4}(-fx-[0-9a-f]{8})?-w\d+\.md$")
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
+# Always allowed besides LOCAL_HOSTS: the `tailscale serve` name for https://binguston.tail1901fb.ts.net:8765/.
+DEFAULT_ALLOWED_HOSTS = {"binguston.tail1901fb.ts.net"}
+PREPRINT_NAME = re.compile(r"^pre-print-\d{4}-\d{2}-\d{2}T\d{6}\.md$")
 
 
 class Body(BaseModel):
@@ -57,14 +60,14 @@ class RenderRequest(Body):
 def local_json(request: Request) -> None:
     """POST guard: JSON only (no CORS-simple form posts) from a localhost Host/Origin (no DNS rebinding)."""
     # ARUI_ALLOWED_HOSTS (comma-separated) adds hosts, e.g. a `tailscale serve` name that proxies to us.
-    allowed = LOCAL_HOSTS | {h.strip() for h in os.environ.get("ARUI_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    allowed = LOCAL_HOSTS | DEFAULT_ALLOWED_HOSTS | {h.strip() for h in os.environ.get("ARUI_ALLOWED_HOSTS", "").split(",") if h.strip()}
     if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
         raise HTTPException(415, "Content-Type must be application/json")
     if urlsplit(f"//{request.headers.get('host', '')}").hostname not in allowed:
-        raise HTTPException(403, "Host must be localhost, 127.0.0.1, or in ARUI_ALLOWED_HOSTS")
+        raise HTTPException(403, "Host must be localhost, 127.0.0.1, the tailnet name, or in ARUI_ALLOWED_HOSTS")
     origin = request.headers.get("origin")
     if origin is not None and urlsplit(origin).hostname not in allowed:
-        raise HTTPException(403, "Origin must be localhost, 127.0.0.1, or in ARUI_ALLOWED_HOSTS")
+        raise HTTPException(403, "Origin must be localhost, 127.0.0.1, the tailnet name, or in ARUI_ALLOWED_HOSTS")
 
 
 def settle_or_500(proc, out: Path) -> int:
@@ -107,16 +110,28 @@ def main_hypothesis(t: Topic) -> dict | None:
         fid = v.focus.narrowedFindingId if v.focus.narrowedFindingId in t.findings else v.findingId
         f = t.findings.get(fid)
         if f:
+            gates = t.gates.get(v.focus.key)
             return {
                 "findingId": fid,
                 "claim": t.md((fid, "claim"), f.claim),
                 "focusKey": v.focus.key,
                 "outcome": v.focus.outcome,
                 "ts": v.ts,
+                "harden": v.focus.key in t.harden_keys,
+                # Gate results and the artifact output; set once a harden run has recorded its verdict.
+                "gates": gates and {**gates.model_dump(), "reproOut": (t.dir / "harden" / v.focus.key / "repro.out").is_file()},
             }
     heading = orchestrator_heading(t.orchestrator)
     if heading:
-        return {"findingId": None, "claim": t.md(("orchestrator", "heading"), heading), "focusKey": None, "outcome": None, "ts": None}
+        return {
+            "findingId": None,
+            "claim": t.md(("orchestrator", "heading"), heading),
+            "focusKey": None,
+            "outcome": None,
+            "ts": None,
+            "harden": False,
+            "gates": None,
+        }
     return None
 
 
@@ -143,6 +158,7 @@ def finding_detail(t: Topic, fid: str) -> dict:
                 "rationale": t.md((v.id, "rationale"), v.rationale),
                 "sources": v.sources,
                 "focus": v.focus,
+                "harden": bool(v.focus and v.focus.key in t.harden_keys),
             }
             for v in vs
         ],
@@ -195,6 +211,15 @@ def create_app(
         if fid not in t.findings:
             raise HTTPException(404, f"no finding {fid}")
         return finding_detail(t, fid)
+
+    @app.get("/api/topics/{slug}/harden/{key}/repro.out", response_class=PlainTextResponse)
+    def repro_out(slug: str, key: str):
+        """The sandbox output of a harden run's repro.py, saved by its verdict; only known harden keys are served."""
+        t = topic(slug)
+        path = t.dir / "harden" / key / "repro.out"
+        if key not in t.harden_keys or not path.is_file():
+            raise HTTPException(404, f"no repro.out for {key}")
+        return path.read_text()
 
     @app.get("/api/topics/{slug}/docs")
     def docs(slug: str):
@@ -288,6 +313,25 @@ def create_app(
             spawned = launcher.spawn_preprint(slug, t.title, m["findingId"], m["focusKey"])
         pid = settle_or_500(*spawned)
         return {**launcher.preprint_status(slug), "findingId": m["findingId"], "pid": pid}
+
+    def preprint_files(slug: str) -> list[Path]:
+        """Written pre-prints of `slug`, newest first; the one still being written is left out."""
+        d = runs.PREPRINTS / slug
+        busy = launcher.preprints[slug][1] if launcher.preprint_busy(slug) else None
+        return sorted((p for p in d.glob("pre-print-*.md") if PREPRINT_NAME.match(p.name) and p != busy), reverse=True) if d.is_dir() else []
+
+    @app.get("/api/topics/{slug}/preprints")
+    def preprint_list(slug: str):
+        topic(slug)
+        return [{"name": p.name, "mtime": p.stat().st_mtime} for p in preprint_files(slug)]
+
+    @app.get("/api/topics/{slug}/preprints/{name}")
+    def preprint_doc(slug: str, name: str):
+        t = topic(slug)
+        p = next((p for p in preprint_files(slug) if p.name == name), None)
+        if p is None:
+            raise HTTPException(404, f"no pre-print {name}")
+        return {"group": "preprints", "name": name, **rendered(p.read_text(), t.links)}
 
     def report(slug: str, name: str) -> Topic:
         t = topic(slug)

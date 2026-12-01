@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pre-print</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css">
+<link rel="stylesheet" href="/app.css">
+<style>body{font:14px/1.5 system-ui,sans-serif}.page{max-width:820px;margin:0 auto;padding:24px 20px 48px}.page .md{font-size:15px}</style>
+</head>
+<body>
+<main class="page"><div id="doc" class="md">Loading...</div></main>
+<script type="module">
+// Standalone view of one pre-print: /preprint.html?slug=<slug>&name=<pre-print-*.md>.
+const q = new URLSearchParams(location.search);
+const slug = q.get("slug") ?? "";
+const name = q.get("name") ?? "";
+const el = document.getElementById("doc");
+document.title = `${name} · ${slug}`;
+const r = await fetch(`/api/topics/${encodeURIComponent(slug)}/preprints/${encodeURIComponent(name)}`);
+if (!r.ok) {
+  el.textContent = `Could not load pre-print ${name} of ${slug} (${r.status})`;
+} else {
+  el.innerHTML = (await r.json()).html; // server-rendered Markdown, HTML escaped
+  // Finding, task, and focus links point at the app's routes instead of this page.
+  el.querySelectorAll("a[data-finding]").forEach((a) => (a.href = `/#/${encodeURIComponent(slug)}/${a.dataset.finding}`));
+  el.querySelectorAll("a[data-doc]").forEach((a) => {
+    const [group, file] = a.dataset.doc.split("/");
+    a.href = `/#/${encodeURIComponent(slug)}/docs/${group}/${encodeURIComponent(file)}`;
+  });
+  const els = el.querySelectorAll(".math");
+  if (els.length) {
+    // As in app.js: if the CDN is unreachable the raw TeX stays visible.
+    const k = await import("https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.mjs").then((m) => m.default).catch(() => null);
+    els.forEach((m) => k?.render(m.textContent, m, { displayMode: m.classList.contains("block"), throwOnError: false }));
+  }
+}
+</script>
+</body>
+</html>

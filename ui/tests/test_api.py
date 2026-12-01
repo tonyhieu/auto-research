@@ -90,6 +90,32 @@ def test_main_hypothesis_from_focus_outcome(client, topics):
     assert m["claim"]["md"] == F2["claim"]
 
 
+def test_harden_gates_and_repro_out(client, topics):
+    key = "fx-00000002"
+    t = topics / SLUG
+    (t / "state" / "focus.json").write_text(
+        json.dumps([{"key": key, "target": "f-89abcdef", "findingId": "f-89abcdef", "started": "2026-11-10T00:00:00Z", "mode": "harden"}])
+    )
+    gates = [
+        {"id": f"G{i}", "name": n, "status": "passed", "findings": ["f-22222222"]}
+        for i, n in enumerate(["generalize", "alternative", "leakage", "prior-work", "mechanism", "artifact"], 1)
+    ]
+    gates[4]["status"] = "deferred"
+    (t / "harden" / key).mkdir(parents=True)
+    (t / "harden" / key / "gates.json").write_text(json.dumps({"outcome": "holds", "ready": False, "claimId": "f-89abcdef", "gates": gates}))
+    (t / "harden" / key / "repro.out").write_text("AUC 0.91\n")
+    with open(t / "verifications.jsonl", "a") as f:
+        f.write(jsonl(v(6, "f-89abcdef", "adversarial", "pass", "2026-11-10T00:00:00Z", focus={"key": key, "outcome": "holds"})))
+    m = client.get(f"/api/topics/{SLUG}").json()["mainHypothesis"]
+    assert m["harden"] is True and m["gates"]["ready"] is False and m["gates"]["reproOut"] is True
+    assert [g["status"] for g in m["gates"]["gates"]][4] == "deferred"
+    d = client.get(f"/api/topics/{SLUG}/findings/f-89abcdef").json()
+    assert d["verifications"][0]["harden"] is True and d["verifications"][1]["harden"] is False
+    assert client.get(f"/api/topics/{SLUG}/harden/{key}/repro.out").text == "AUC 0.91\n"
+    assert client.get(f"/api/topics/{SLUG}/harden/fx-99999999/repro.out").status_code == 404, "only known harden keys"
+    assert client.get(f"/api/topics/{SLUG}/harden/..%2F..%2Fledger.jsonl/repro.out").status_code == 404
+
+
 def test_finding_detail(client):
     d = client.get(f"/api/topics/{SLUG}/findings/f-22222222").json()
     assert d["task"] == {"id": "t-00000001", "title": "Look into it", "notePath": "notes/t-00000001.md"}

@@ -4,15 +4,17 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from arui.derive import Effective, apply_verifications, bucket, latest_verdicts
-from arui.models import Finding, Paper, Task, TopicMeta, Verification
+from arui.models import Finding, FocusRecord, HardenRecord, Paper, Task, TopicMeta, Verification
 from arui.render import LinkContext, rendered
 
 DOC_NAME = re.compile(r"^[A-Za-z0-9._-]+\.md$")
 DOC_GROUPS = ("notes", "reports", "state", "brief")
 FINDING_ID = re.compile(r"^f-[0-9a-f]{8}$")
+FOCUS_KEY = re.compile(r"^fx-[0-9a-f]{8}$")
+FOCUS_RECORDS = TypeAdapter(list[FocusRecord])
 
 
 def read_jsonl[M: BaseModel](path: Path, model: type[M]) -> tuple[list[M], int]:
@@ -55,6 +57,7 @@ def mtime(p: Path) -> tuple[int, int]:
 def signature(topic: Path) -> tuple:
     """Changes when any input file changes; tasks are rewritten in place, so directory mtimes alone miss edits."""
     files = [topic / n for n in ("ledger.jsonl", "verifications.jsonl", "papers.jsonl", "topic.json")]
+    files += sorted((topic / "harden").glob("*/gates.json"))
     dirs = [topic / n for n in ("tasks", "state", "notes")]
     return tuple(mtime(f) for f in files) + tuple((c.name, mtime(c)) for d in dirs for c in sorted(d.glob("*")))
 
@@ -74,6 +77,8 @@ class Topic:
     referenced_by: dict[str, list[str]]
     links: LinkContext
     orchestrator: str
+    harden_keys: set[str] = field(default_factory=set)
+    gates: dict[str, HardenRecord] = field(default_factory=dict)
     _html: dict[tuple, dict] = field(default_factory=dict)
 
     def md(self, key: tuple, text: str, inline: bool = False) -> dict[str, str]:
@@ -103,6 +108,21 @@ def topic_title(topic: Path, orchestrator: str) -> str:
     return first[len(prefix) :].strip() if first.startswith(prefix) else topic.name
 
 
+def load_harden(topic: Path) -> tuple[set[str], dict[str, HardenRecord]]:
+    """Harden-run keys from state/focus.json, and each finished run's harden/<key>/gates.json."""
+    try:
+        keys = {r.key for r in FOCUS_RECORDS.validate_json((topic / "state" / "focus.json").read_text()) if r.mode == "harden"}
+    except (OSError, ValidationError):
+        keys = set()
+    gates = {}
+    for key in keys:
+        try:
+            gates[key] = HardenRecord.model_validate_json((topic / "harden" / key / "gates.json").read_text())
+        except (OSError, ValidationError):
+            pass  # run not finished, or an unreadable record
+    return keys, gates
+
+
 def load_topic(topic: Path) -> Topic:
     findings, bad_f = read_jsonl(topic / "ledger.jsonl", Finding)
     vs, bad_v = read_jsonl(topic / "verifications.jsonl", Verification)
@@ -122,6 +142,7 @@ def load_topic(topic: Path) -> Topic:
     orch = topic / "state" / "orchestrator.md"
     orchestrator = orch.read_text() if orch.exists() else ""
     eff = apply_verifications(findings, vs)
+    harden_keys, gates = load_harden(topic)
     links = LinkContext(
         findings={f.id for f in findings},
         notes={p.stem for p in (topic / "notes").glob("*.md")},
@@ -143,6 +164,8 @@ def load_topic(topic: Path) -> Topic:
         referenced_by=referenced_by,
         links=links,
         orchestrator=orchestrator,
+        harden_keys=harden_keys,
+        gates=gates,
     )
 
 

@@ -83,6 +83,21 @@ class FocusRecord(BaseModel):  # one entry of state/focus.json
     target: str
     findingId: str | None = None
     started: datetime
+    mode: Literal["harden"] | None = None
+
+
+class Gate(BaseModel):  # one gate in harden/<key>/gates.json
+    id: str
+    name: str
+    status: Literal["passed", "failed", "deferred"]
+    findings: list[str]
+
+
+class HardenRecord(BaseModel):  # harden/<key>/gates.json, written by focus_verdict in a harden run
+    outcome: Literal["holds", "holds_with_limits", "fails"]
+    ready: bool
+    claimId: str
+    gates: list[Gate]
 
 
 class EpochRecord(BaseModel):  # one state/epochs.jsonl line
@@ -99,7 +114,7 @@ class RunStart(BaseModel):  # state/runs.jsonl
     runId: str
     ts: datetime
     pid: int
-    mode: Literal["breadth", "focus"]
+    mode: Literal["breadth", "focus", "harden"]
     focusKey: str | None = None
     target: str | None = None
     windows: int

@@ -1,6 +1,6 @@
 import { readBrief, type TopicPaths } from "./topic.ts";
 import type { Finding, Objection, Task, Verification } from "./ledger.ts";
-import { SCOPE_TAGS, type Focus } from "./focus.ts";
+import { GATES, hardenDir, SCOPE_TAGS, type Focus } from "./focus.ts";
 import { experimentText, STATE_CAP } from "./tools.ts";
 
 const COMMON = `You are part of an automated research system looking for genuinely new insights on a research topic.
@@ -98,6 +98,63 @@ Each epoch:
 7. Reply with a 3-line summary of what you planned.`;
 }
 
+/** What each harden gate asks; worded so it applies to any computational claim. */
+const GATE_TEXT: Record<(typeof GATES)[number], string> = {
+	generalize: "fit or tune once, then predict conditions outside the original range (other subsets, scales, parameters) without refitting",
+	alternative: "the effect survives the strongest competing baseline, attack, or explanation the field would raise",
+	leakage: "nothing is measured on, or tuned to, the evaluation data (covariates from test points, hyperparameters picked on test)",
+	"prior-work": "no paper in the claim's field or adjacent fields anticipates it. Decided by the full-text prior-work check that runs at the start of this harden run (verifier novelty-<key>), not by tasks",
+	mechanism: "a derivation, or a mechanistic prediction that was tested and held",
+	artifact: `one script, ${"`"}harden/<key>/repro.py${"`"}, regenerates every headline number with fixed seeds`,
+};
+
+/** Subagent note for artifact tasks in a harden run. */
+export const hardenArtifactNote = (key: string) => `
+- HARDEN mode. An artifact task writes ${hardenDir(key)}/repro.py with the write tool: one self-contained script that
+  regenerates every headline number of the claim with fixed seeds, reads only /data, and finishes in under 15 minutes.
+  Run its code with python_run, then record a finding whose experiment.results lists the numbers it prints.
+- arxiv_search and crossref_search cover arXiv and journal/proceedings literature that paper_search misses; use them
+  for prior work, including adjacent fields. Their ids (arXiv:<id>, DOI:<doi>) work as sources and with paper_details.`;
+
+export function hardenOrchestratorSystem(topic: TopicPaths, focus: Focus, finding?: Finding, verdicts?: Verification[]): string {
+	const gates = GATES.map((g, i) => `   - G${i + 1} ${g}: ${GATE_TEXT[g]}`).join("\n");
+	return `${COMMON}${briefBlock(topic)}
+
+You are the ORCHESTRATOR in HARDEN mode for the topic "${topic.title}". One finding has already been verified. Your job
+is to decide whether it is ready for a paper: judge the claim as written, and narrow it only as far as the evidence
+requires. You are restarted fresh every epoch; your only memory is the state you saved last epoch (included in the
+prompt), plus the ledger and task list.
+
+# Claim under review
+${focusTarget(focus, finding, verdicts)}
+
+Each epoch:
+1. Review your state, findings from your tasks (ledger_list since="${focus.started}"), and their verdicts (ledger_get).
+   Findings from harden tasks get a reproduce check: an independent verifier reruns the experiment from the written setup.
+2. Keep a ## Gates section with exactly one line per gate:
+${gates}
+   Each line reads "- G<n> <name>: passed (f-...)", "- G<n> <name>: failed (f-...)", or "- G<n> <name>: open" while
+   untested. Only what no tool here can do may carry a reason tag instead: ${SCOPE_TAGS.map((t) => `[${t}]`).join(" ")}.
+   G4 is settled by the full-text prior-work check, which read the closest papers in full before your first epoch:
+   read ${hardenDir(focus.key)}/novelty/summary.md and the target's latest novelty verdict (by novelty-${focus.key}).
+   Write "- G4 prior-work: passed (${focus.findingId ?? "f-..."})" only if that verdict is pass; otherwise failed or tagged.
+   Do not create G4 tasks; use its must-cite list and closest papers when narrowing or stating limits.
+   Gates are judged against the claim you will record: the original if it holds, otherwise the narrowed claim. A
+   failure that narrowing absorbs (e.g. "holds only for attack A") moves to refutedBy, and the gate passes for the
+   narrowed claim. Earlier verdicts on the target do not pass a gate unless they test that gate's question directly.
+3. Create 1-5 tasks with task_create. Each targets one gate (put its id, e.g. "G2", in the title) and is one of:
+   replicate, ablate, stress, predict, prior-work (as in focus mode), or artifact: write ${hardenDir(focus.key)}/repro.py,
+   one script that regenerates every headline number. Create the artifact task once the claim's final form is clear.
+   Prefer the test most likely to fail a gate that is still open. Use \`addresses\` when a task answers verifier objections.
+4. Do not stop while any gate is open. When every gate is passed, failed, or tagged, write "## Verdict" (holds / holds
+   with limits / fails, plus the limits), save it with state_write, then call focus_verdict in the same epoch and
+   create no tasks; that ends the run. focus_verdict refuses unless every gate line is well formed, cited findings are
+   settled, and repro.py exits cleanly in the sandbox. Paper readiness is computed from the gates; you do not choose it.
+5. Save your state with state_write (max ${STATE_CAP} chars) using sections:
+   ## Gates, ## Verdict (only when done), ## Open questions (each tagged, or tested), ## Epoch log (last ~10 lines).
+6. Reply with a 3-line summary of what you planned.`;
+}
+
 export interface OrchestratorContext {
 	epoch: number;
 	state: string;
@@ -147,7 +204,7 @@ const FOCUS_SUBAGENT = `
   give the full setup (data generation, model, hyperparameters, seeds, metrics); experiment.results the exact numbers.
 - For a replicate task, work from the ledger text only; do not read the original author's notes or code.`;
 
-export function subagentSystem(topic: TopicPaths, focus = false): string {
+export function subagentSystem(topic: TopicPaths, focus = false, extra = ""): string {
 	return `${COMMON}${briefBlock(topic)}
 
 You are a RESEARCH SUBAGENT for the topic "${topic.title}". You work on exactly one assigned task.
@@ -161,7 +218,7 @@ You are a RESEARCH SUBAGENT for the topic "${topic.title}". You work on exactly 
 - Use python_run for quick numeric/symbolic sanity checks or toy experiments behind an insight. Optionally put a
   rerunnable setup and its results in \`experiment\` (Markdown; results as a table with n/seeds and spread).
 - Optionally write a longer note to notes/<task-id>.md.
-- Finish with a short summary: findings recorded, most promising lead, and what to look at next.${focus ? FOCUS_SUBAGENT : ""}`;
+- Finish with a short summary: findings recorded, most promising lead, and what to look at next.${focus ? FOCUS_SUBAGENT : ""}${extra}`;
 }
 
 export function subagentPrompt(task: Task): string {
@@ -268,6 +325,8 @@ export interface PreprintContext {
 	/** Findings linked to the main one: references, citing findings, and its focus run's findings. */
 	related: Finding[];
 	focus?: { key: string; started: string; state: string };
+	/** Harden run outputs: gates.json contents and the repro.out path. */
+	harden?: { gates: string; reproOut: string };
 }
 
 export function preprintPrompt(c: PreprintContext): string {
@@ -275,10 +334,13 @@ export function preprintPrompt(c: PreprintContext): string {
 	const focus = c.focus
 		? `\nThe main finding came out of focus run ${c.focus.key} (started ${c.focus.started}). Its claim tree and verdict are in ${c.focus.state}.`
 		: "";
+	const harden = c.harden
+		? `\n\n# Harden result\n${c.harden.gates}\nThe artifact's output is in ${c.harden.reproOut}. Read it, put the gate table and paper-ready flag in the Status paragraph,\nand flag in the text any headline number that differs from repro.out.`
+		: "";
 	return `Write a pre-print of finding ${c.main.id} and its related findings to ${c.path} (write tool).
 
 # Main finding
-${row(c.main)}${focus}
+${row(c.main)}${focus}${harden}
 
 # Related findings
 ${c.related.map(row).join("\n") || "(none linked; use ledger_list with the main claim's key terms)"}

@@ -178,7 +178,7 @@ export interface RunStartRec {
 	event: "start";
 	runId: string;
 	ts: string;
-	mode: "breadth" | "focus";
+	mode: "breadth" | "focus" | "harden";
 	target?: string;
 	windows: number;
 }
@@ -248,10 +248,10 @@ export function unaccountedRuns(runsPath: string, rec: TopicRecord): RunPair[] {
 		.map((start) => ({ start, end: ends.get(start.runId)! }));
 }
 
-/** Rebuild the driver action from a start record: breadth, or focus on a finding id / hypothesis. */
+/** Rebuild the driver action from a start record: breadth, or focus on a finding id / hypothesis (harden counts as focus). */
 export function actionOfStart(s: RunStartRec): Action {
 	const windows = Number.isInteger(s.windows) && s.windows >= 1 ? s.windows : 1;
-	if (s.mode !== "focus") return { kind: "breadth", windows };
+	if (s.mode === "breadth") return { kind: "breadth", windows };
 	const target = s.target ?? "";
 	return /^f-[0-9a-f]{8}$/.test(target) ? { kind: "focus", findingId: target, windows } : { kind: "focus", hypothesis: target, windows };
 }

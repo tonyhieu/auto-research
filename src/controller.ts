@@ -23,6 +23,8 @@ import { afterEpoch, PLANNING, type Phase } from "./lifecycle.ts";
 import {
 	focusOrchestratorSystem,
 	focusSummaryPrompt,
+	hardenArtifactNote,
+	hardenOrchestratorSystem,
 	orchestratorPrompt,
 	orchestratorSystem,
 	subagentPrompt,
@@ -33,9 +35,10 @@ import {
 	verifierSystem,
 } from "./prompts.ts";
 import { promoteToMemory } from "./memory.ts";
+import { noveltyVerdict, runNoveltyFanout } from "./novelty.ts";
 import { ensureSandboxImage } from "./sandbox.ts";
 import type { TopicPaths } from "./topic.ts";
-import { BASE_CHECKS, focusVerdictTool, ledgerTools, makePythonTool, s2Paper, trackFetches, s2Search, searchTool, stateTool, taskTools, verifyTool } from "./tools.ts";
+import { BASE_CHECKS, focusVerdictTool, ledgerTools, litTools, makePythonTool, s2Paper, trackFetches, s2Search, searchTool, stateTool, taskTools, verifyTool } from "./tools.ts";
 import { UsageAuthError, type UsageProbe } from "./usage.ts";
 
 /** Re-plan after this many subagent completions, even if open tasks remain. */
@@ -135,6 +138,9 @@ export async function runController(o: ControllerOptions): Promise<{ agentsRun: 
 	const verdictTool = focus && focusVerdictTool(topic, focus);
 	/** Tasks belonging to this run's mode: the focus run's own, or untagged breadth tasks. */
 	const inScope = (t: Task) => t.focus === focus?.key;
+	/** Harden runs add arXiv/Crossref search; `onSearch` counts toward a verifier's novelty minimum. */
+	const harden = focus?.mode === "harden";
+	const lit = (onSearch?: () => void) => (harden ? litTools(onSearch) : []);
 
 	/** Auth failures are fatal only at startup; mid-run they would lose the pending summary after a long sleep. */
 	const refreshFromEndpoint = async ({ fatal = false } = {}) => {
@@ -170,7 +176,14 @@ export async function runController(o: ControllerOptions): Promise<{ agentsRun: 
 		shouldStop: () => (budget.snap.rejected ? "usage window exhausted" : undefined),
 	};
 
+	/** Harden runs start a full-text prior-work check; planning waits for it so G4 can be judged. */
+	let novelty: Promise<void> | undefined;
+
 	const orchestrate = async (nudge = "") => {
+		if (novelty) {
+			await novelty;
+			novelty = undefined;
+		}
 		const last = lastEpoch(topic, focus?.key);
 		const epoch = (last?.epoch ?? 0) + 1;
 		const before = readFileSync(stateFile, "utf8");
@@ -186,7 +199,11 @@ export async function runController(o: ControllerOptions): Promise<{ agentsRun: 
 		const r = await runAgent({
 			...common,
 			name: "orchestrator",
-			systemPrompt: focus ? focusOrchestratorSystem(topic, focus, target, targetVerdicts) : orchestratorSystem(topic),
+			systemPrompt: harden
+				? hardenOrchestratorSystem(topic, focus, target, targetVerdicts)
+				: focus
+					? focusOrchestratorSystem(topic, focus, target, targetVerdicts)
+					: orchestratorSystem(topic),
 			prompt:
 				orchestratorPrompt({
 					epoch,
@@ -200,6 +217,7 @@ export async function runController(o: ControllerOptions): Promise<{ agentsRun: 
 			tools: [
 				s2Search,
 				s2Paper,
+				...lit(),
 				lt.list,
 				lt.get,
 				tt.create,
@@ -226,10 +244,10 @@ export async function runController(o: ControllerOptions): Promise<{ agentsRun: 
 		const r = await runAgent({
 			...common,
 			name,
-			systemPrompt: subagentSystem(topic, !!focus),
+			systemPrompt: subagentSystem(topic, !!focus, harden ? hardenArtifactNote(focus.key) : ""),
 			prompt: subagentPrompt(task),
 			builtinTools: ["read", "write", "ls"],
-			tools: [s2Search, s2Paper, ...Object.values(ledgerTools(topic, name, task.id)), ...compute((s) => (sandboxSec += s))],
+			tools: [s2Search, s2Paper, ...lit(), ...Object.values(ledgerTools(topic, name, task.id)), ...compute((s) => (sandboxSec += s))],
 		});
 		finish(task, name, r, sandboxLine(sandboxSec));
 		const queued = enqueueVerifyTasks(topic, focus?.key);
@@ -277,6 +295,7 @@ export async function runController(o: ControllerOptions): Promise<{ agentsRun: 
 			builtinTools: focus ? [] : ["read", "ls"],
 			tools: [
 				searchTool(() => searches++),
+				...lit(() => searches++),
 				trackFetches(s2Paper, fetched),
 				lt.list,
 				trackFetches(lt.get, fetched),
@@ -407,6 +426,18 @@ export async function runController(o: ControllerOptions): Promise<{ agentsRun: 
 		const f = readFindings(topic.ledger).find((x) => x.id === focus.findingId);
 		if (f) createTask(topic.tasks, `Reproduce ${f.id}`, f.claim, { type: "verify", findingId: f.id, focus: focus.key });
 		log(`focus ${focus.key}: queued independent reproduction of ${focus.findingId}`);
+	}
+
+	// Harden: the full-text novelty fan-out runs alongside the reproduction, once per harden key.
+	const hardenTarget = harden && focus.findingId ? loadFindings(topic).find((f) => f.id === focus.findingId) : undefined;
+	if (hardenTarget && !noveltyVerdict(topic, focus!.key)) {
+		log(`focus ${focus!.key}: starting full-text prior-work check of ${hardenTarget.id}`);
+		novelty = runNoveltyFanout({ topic, focus: focus!, target: hardenTarget, run: runAgent, common, log })
+			.then((n) => void (agentsRun += n))
+			.catch((e) => {
+				if (e instanceof OverageError) throw e;
+				log(`error: full-text prior-work check failed: ${e instanceof Error ? e.message : String(e)}`);
+			});
 	}
 
 	/** Window whose summary could not run because the window was exhausted. */

@@ -24,6 +24,7 @@ const state = {
   view: null, // {type: "finding", id} | {type: "doc", group, name} | null
   detail: null, // fetched body for `view`
   preprints: {}, // slug -> GET /api/topics/{slug}/preprint; polled while running
+  preprintList: [], // GET /api/topics/{slug}/preprints for the open topic, newest first
   regens: {}, // "slug/report name" -> GET .../reports/{name}/regenerate; polled while running
   driverLanes: 2, // lanes for the next driver Start
   driver: null, // GET /api/driver: the autonomous driver's status, portfolio, and recent decisions
@@ -127,11 +128,13 @@ async function route() {
     state.slug = slug;
     state.topic = null;
     state.docs = [];
+    state.preprintList = [];
     try {
       const loaded = await Promise.all([api(`/api/topics/${encodeURIComponent(slug)}`), api(`/api/topics/${encodeURIComponent(slug)}/docs`)]);
       if (parseHash().slug !== slug) return; // a later route() owns the page now
       [state.topic, state.docs] = loaded;
       loadPreprint(slug);
+      loadPreprintList(slug);
     } catch (e) {
       if (parseHash().slug !== slug) return;
       state.view = null;
@@ -147,7 +150,9 @@ async function route() {
 async function fetchDetail(v) {
   const base = `/api/topics/${encodeURIComponent(state.slug)}`;
   try {
-    return v.type === "finding" ? await api(`${base}/findings/${encodeURIComponent(v.id)}`) : await api(`${base}/docs/${encodeURIComponent(v.group)}/${encodeURIComponent(v.name)}`);
+    if (v.type === "finding") return await api(`${base}/findings/${encodeURIComponent(v.id)}`);
+    if (v.group === "preprints") return await api(`${base}/preprints/${encodeURIComponent(v.name)}`);
+    return await api(`${base}/docs/${encodeURIComponent(v.group)}/${encodeURIComponent(v.name)}`);
   } catch (e) {
     return { error: e.message };
   }
@@ -335,16 +340,29 @@ async function loadPreprint(slug) {
   const was = state.preprints[slug];
   state.preprints[slug] = s;
   if (was?.running && !s.running) {
+    loadPreprintList(slug);
     if (s.exitCode === 0) notify(slug, "complete", `Pre-print written: <code>${esc(s.path)}</code>`);
     else notify(slug, "error", `Pre-print failed (exit ${esc(s.exitCode)}); see topics/.ui/${esc(slug)}-preprint-*.out`);
   }
   if (slug === state.slug) renderFoot();
 }
 
+async function loadPreprintList(slug) {
+  let list;
+  try {
+    list = await api(`/api/topics/${encodeURIComponent(slug)}/preprints`);
+  } catch {
+    return;
+  }
+  if (slug !== state.slug) return;
+  state.preprintList = list;
+  if (state.tab === "inspector" && !state.newTopic) renderPane(true);
+}
+
 async function startPreprint() {
   const slug = state.slug;
   state.preprints[slug] = { running: true, path: null, exitCode: null };
-  renderFoot();
+  renderPane(true);
   const r = await post(`/api/topics/${encodeURIComponent(slug)}/preprint`, {});
   if (r.ok) {
     state.preprints[slug] = r.body;
@@ -354,7 +372,7 @@ async function startPreprint() {
     const d = r.body?.detail;
     notify(slug, "error", `Pre-print not started: ${esc(typeof d === "string" ? d : (d?.error ?? `request failed (${r.status})`))}`);
   }
-  if (slug === state.slug) renderFoot();
+  if (slug === state.slug) renderPane(true);
 }
 
 const regenUrl = (slug, name) => `/api/topics/${encodeURIComponent(slug)}/reports/${encodeURIComponent(name)}/regenerate`;
@@ -405,10 +423,24 @@ function renderMain(error) {
   const m = t?.mainHypothesis;
   $("cur").innerHTML = m
     ? `<div class="cur"><div class="lab"></div><div class="t">Current main hypothesis${
-        m.focusKey ? ` &middot; last focus ${esc(m.focusKey)} <b class="${esc(m.outcome)}">${esc(m.outcome.replaceAll("_", " ").toUpperCase())}</b> &middot; ${day(m.ts)}` : ""
-      }${m.findingId ? ` &middot; <a class="fid" data-finding="${m.findingId}" href="${findingHash(m.findingId)}">${m.findingId}</a>` : ""}</div><div class="md">${m.claim.html}</div></div>`
+        m.focusKey ? ` &middot; last ${m.harden ? "harden" : "focus"} ${esc(m.focusKey)} <b class="${esc(m.outcome)}">${esc(m.outcome.replaceAll("_", " ").toUpperCase())}</b> &middot; ${day(m.ts)}` : ""
+      }${m.findingId ? ` &middot; <a class="fid" data-finding="${m.findingId}" href="${findingHash(m.findingId)}">${m.findingId}</a>` : ""}</div><div class="md">${m.claim.html}</div>${gatesHtml(m)}</div>`
     : "";
   renderRows();
+}
+
+// Harden gates under the main hypothesis: readiness (computed by the verdict tool), one chip per gate, and repro.out.
+function gatesHtml(m) {
+  const g = m.gates;
+  if (!g) return "";
+  const fid = (id) => `<a class="fid" data-finding="${esc(id)}" href="${findingHash(id)}">${esc(id)}</a>`;
+  const chips = g.gates
+    .map((x) => `<span class="gate ${esc(x.status)}" title="${esc(x.name)}: ${esc(x.status)}"><b>${esc(x.id)}</b> ${esc(x.name)} ${x.findings.map(fid).join(" ")}</span>`)
+    .join("");
+  const repro = g.reproOut
+    ? ` &middot; <a href="/api/topics/${encodeURIComponent(state.slug)}/harden/${esc(m.focusKey)}/repro.out" target="_blank" rel="noopener">repro.out</a>`
+    : "";
+  return `<div class="gates"><b class="${g.ready ? "ready" : "notready"}">${g.ready ? "PAPER-READY" : "NOT PAPER-READY"}</b>${repro}<div class="chips">${chips}</div></div>`;
 }
 
 const s2Link = (id, text, cls) => `<a class="${cls}" href="https://www.semanticscholar.org/paper/${id}" target="_blank" rel="noopener" title="${id}">${text}</a>`;
@@ -439,7 +471,7 @@ function findingHtml(d) {
     .map(
       (v) =>
         `<div class="vf ${v.verdict}${v.superseded ? " sup" : ""}"><div class="vh"><b>${v.check}</b> <span class="vd">${v.verdict}</span> &middot; ${esc(v.by)} &middot; ${minute(v.ts)}${
-          v.focus ? ` &middot; focus ${esc(v.focus.key)} <b>${esc(v.focus.outcome.replaceAll("_", " "))}</b>` : ""
+          v.focus ? ` &middot; ${v.harden ? "harden" : "focus"} ${esc(v.focus.key)} <b>${esc(v.focus.outcome.replaceAll("_", " "))}</b>` : ""
         }${v.superseded ? " &middot; superseded" : ""}</div><div class="vr md">${v.rationale.html}</div>${v.sources.length ? `<div class="src">${v.sources.map(src).join("")}</div>` : ""}</div>`,
     )
     .join("");
@@ -477,8 +509,9 @@ function staleHtml(d) {
 }
 
 function docHtml(d) {
-  const meta = state.docs.find((x) => x.group === d.group && x.name === d.name);
-  return `<header class="dh"><span class="did">${esc(d.name)}</span><div class="dm">${esc(d.group)}${meta ? ` &middot; updated ${minute(new Date(meta.mtime * 1000).toISOString())}` : ""}</div>${staleHtml(d)}</header><div class="md" style="margin-top:14px">${d.html}</div>`;
+  const meta = d.group === "preprints" ? state.preprintList.find((x) => x.name === d.name) : state.docs.find((x) => x.group === d.group && x.name === d.name);
+  const page = d.group === "preprints" ? ` &middot; <a href="${preprintPage(d.name)}" target="_blank" rel="noopener">open in new page</a>` : "";
+  return `<header class="dh"><span class="did">${esc(d.name)}</span><div class="dm">${esc(d.group)}${page}${meta ? ` &middot; updated ${minute(new Date(meta.mtime * 1000).toISOString())}` : ""}</div>${staleHtml(d)}</header><div class="md" style="margin-top:14px">${d.html}</div>`;
 }
 
 const optsHtml = () =>
@@ -564,6 +597,22 @@ function preprintButton() {
   return `<button class="btn2" data-act="preprint" title="${esc(title)}"${!fid || running ? " disabled" : ""}>${running ? "Writing pre-print..." : "Pre-print"}</button>`;
 }
 
+const preprintPage = (name) => `/preprint.html?slug=${encodeURIComponent(state.slug)}&name=${encodeURIComponent(name)}`;
+const newPageLink = (name) => `<a class="np" href="${preprintPage(name)}" target="_blank" rel="noopener" title="Open in a new page">&#8599;</a>`;
+
+// Top of the Inspector: the newest pre-print, older ones folded, and a note while one is being written.
+function preprintsBar() {
+  const [latest, ...older] = state.preprintList;
+  const running = state.preprints[state.slug]?.running;
+  if (!latest && !running) return "";
+  const link = (p) => {
+    const on = state.view?.type === "doc" && state.view.group === "preprints" && state.view.name === p.name;
+    return `<a href="${docHash("preprints", p.name)}"${on ? ' class="on"' : ""}>${minute(new Date(p.mtime * 1000).toISOString())}</a> ${newPageLink(p.name)}`;
+  };
+  const more = older.length ? ` <details><summary>${older.length} older</summary>${older.map(link).join("<br>")}</details>` : "";
+  return `<div class="ppbar"><b>Pre-print</b> ${latest ? link(latest) : ""}${running ? ' <span class="empty">writing a new one...</span>' : ""}${more}</div>`;
+}
+
 function footHtml() {
   if (state.tab !== "inspector") return `<span></span>${preprintButton()}`;
   const ids = state.selection.map((id) => `<code>${esc(id)}</code>`).join(" ");
@@ -587,7 +636,7 @@ function renderPane(keepScroll = false) {
   else if (!state.detail) body = '<div class="empty">Loading...</div>';
   else if (state.detail.error) body = `<div class="warn">${esc(state.detail.error)}</div>`;
   else body = `<article class="dv"><div class="dvi">${state.view.type === "finding" ? findingHtml(state.detail) : docHtml(state.detail)}</div></article>`;
-  $("pane").innerHTML = body;
+  $("pane").innerHTML = (!form && state.tab === "inspector" && state.topic ? preprintsBar() : "") + body;
   typeset($("pane"));
   renderFoot();
   if (!keepScroll) $("pane").parentElement.scrollTop = 0;
@@ -723,9 +772,9 @@ function renderDriver() {
         ...(d.external || []).map((x) => `<div>ext <code>${esc(x.slug)}</code> &middot; pid ${esc(x.pid)}</div>`),
       ].join("") || "working"
     : "idle";
+  const recent = (d.decisions || []).slice(0, 6);
   const feed =
-    (d.decisions || [])
-      .slice(0, 6)
+    recent
       .map((x) => {
         const kind = x.select?.kind ?? x.action?.kind ?? "?";
         const slug = x.slug ? ` <code>${esc(x.slug)}</code>` : "";
@@ -735,7 +784,8 @@ function renderDriver() {
         return `<div class="dec">${lane}<b>${esc(kind)}</b>${slug}${out}<small>${esc(x.rationale || "")}</small></div>`;
       })
       .join("") || '<div class="none">no decisions yet</div>';
-  $("driver").innerHTML = `<div class="dh"><span>Driver${dot}</span>${btn}</div><div class="dlabel">${rows}</div><div class="feed">${feed}</div>`;
+  // The decision feed is collapsed by default so the topic list below stays in view.
+  $("driver").innerHTML = `<div class="dh"><span>Driver${dot}</span>${btn}</div><div class="dlabel">${rows}</div>${details("driver-feed", `Recent decisions (${recent.length})`, `<div class="feed">${feed}</div>`)}`;
 }
 
 async function loadDriver() {
