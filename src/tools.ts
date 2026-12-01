@@ -241,11 +241,13 @@ export interface PythonToolOptions {
 	budgetSec?: number;
 	/** Called after each run with its wall time; lets a caller count runs (reproduce verdicts need one). */
 	onRun?: (sec: number) => void;
+	/** The topic's datasets, mounted under /data for every call. */
+	datasets?: string[];
 	run?: typeof runPython;
 }
 
 /** python_run with a per-call cap and a per-agent wall-time budget. Create one instance per agent. */
-export function makePythonTool({ maxSec = 300, budgetSec = Infinity, onRun, run = runPython }: PythonToolOptions = {}) {
+export function makePythonTool({ maxSec = 300, budgetSec = Infinity, onRun, datasets = [], run = runPython }: PythonToolOptions = {}) {
 	let used = 0;
 	const budgetNote = Number.isFinite(budgetSec) ? ` Total sandbox time per agent is ${Math.round(budgetSec / 60)} min; each result reports what is left.` : "";
 	return defineTool({
@@ -264,7 +266,7 @@ export function makePythonTool({ maxSec = 300, budgetSec = Infinity, onRun, run 
 			const timeout = Math.max(1, Math.floor(Math.min(p.timeout_sec ?? 60, maxSec, left)));
 			used += timeout; // reserve before awaiting so calls that still overlap only see what is left
 			const start = Date.now();
-			const r = await run(p.code, timeout);
+			const r = await run(p.code, timeout, { datasets });
 			const sec = (Date.now() - start) / 1000;
 			used -= timeout - sec; // refund the unused part of the reservation
 			onRun?.(sec);
@@ -290,7 +292,7 @@ const field = <T>(name: string, description: string) => Type.Unsafe<T>({ ...find
  * finding first), plus an optional narrowed claim queued for verification. Once per focus, and only after
  * the focus has finished at least one research task; any outcome but holds must cite settled refuting findings.
  */
-export function focusVerdictTool(topic: TopicPaths, focus: Focus, run: typeof runPython = runPython): ToolDefinition {
+export function focusVerdictTool(topic: TopicPaths, focus: Focus, run: typeof runPython = runPython, datasets: string[] = []): ToolDefinition {
 	const by = `focus-${focus.key}`;
 	const harden = focus.mode === "harden";
 	const dir = join(topic.dir, hardenDir(focus.key));
@@ -363,7 +365,7 @@ export function focusVerdictTool(topic: TopicPaths, focus: Focus, run: typeof ru
 			if (harden) {
 				const script = join(dir, "repro.py");
 				if (!existsSync(script)) throw new Error(`No artifact at ${join(hardenDir(focus.key), "repro.py")}. Create an artifact task that writes it.`);
-				const r = await run(readFileSync(script, "utf8"), REPRO_SEC);
+				const r = await run(readFileSync(script, "utf8"), REPRO_SEC, { datasets });
 				writeFileSync(join(dir, "repro.out"), r.output);
 				if (r.timedOut || r.exitCode !== 0) {
 					throw new Error(`repro.py ${r.timedOut ? `timed out after ${REPRO_SEC}s` : `exited ${r.exitCode}`}; fix it with an artifact task. Output tail:\n${r.output.slice(-1500)}`);

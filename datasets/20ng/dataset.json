@@ -1,0 +1,11 @@
+{
+  "name": "20ng",
+  "files": {
+    "20ng.npz": "f8695db598466a62db30cf1dfb5c615609b651f35190ae83ef2831ef79dffa4c",
+    "sklearn/": "848cf177a54e417e10a330937d0637f1148f2f6cc6ee4797f979c3339cdb2afb"
+  },
+  "description": "`/data/20ng.npz` holds 20 Newsgroups (18,144 docs, headers/footers/quotes removed) as `X` (100-d TF-IDF+SVD embeddings, L2-normalized, float32), `fine` (20 newsgroups), `coarse` (6 groups: comp, misc, rec, religion, sci, talk), `fine_names`, `coarse_names`. Raw text: `fetch_20newsgroups(data_home=\"/data/sklearn\", download_if_missing=False)`.",
+  "source": "http://qwone.com/~jason/20Newsgroups/",
+  "license": "unspecified (distributed for research use)",
+  "citation": "Lang, K. (1995). NewsWeeder: Learning to filter netnews. Proceedings of the 12th International Conference on Machine Learning (ICML), 331-339."
+}

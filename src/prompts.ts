@@ -1,4 +1,5 @@
-import { readBrief, type TopicPaths } from "./topic.ts";
+import { dataSection, loadRegistry } from "./datasets.ts";
+import { readBrief, topicDatasets, type TopicPaths } from "./topic.ts";
 import type { Finding, Objection, Task, Verification } from "./ledger.ts";
 import { GATES, hardenDir, SCOPE_TAGS, type Focus } from "./focus.ts";
 import { experimentText, STATE_CAP } from "./tools.ts";
@@ -24,8 +25,13 @@ ${brief}
 </brief>`;
 }
 
+/** What python_run has under /data, generated from the topic's datasets; right after the brief, which it overrides. */
+function dataBlock(topic: TopicPaths): string {
+	return `\n\n${dataSection(topicDatasets(topic), loadRegistry())}`;
+}
+
 export function orchestratorSystem(topic: TopicPaths): string {
-	return `${COMMON}${briefBlock(topic)}
+	return `${COMMON}${briefBlock(topic)}${dataBlock(topic)}
 
 You are the ORCHESTRATOR for the topic "${topic.title}". You are restarted fresh every epoch; your only memory is
 the state you saved last epoch (included in the prompt), plus the ledger and task list.
@@ -58,7 +64,7 @@ Sources: ${finding.sources.join(", ")}${vs ? `\nVerdicts so far:\n${vs}` : ""}`;
 }
 
 export function focusOrchestratorSystem(topic: TopicPaths, focus: Focus, finding?: Finding, verdicts?: Verification[]): string {
-	return `${COMMON}${briefBlock(topic)}
+	return `${COMMON}${briefBlock(topic)}${dataBlock(topic)}
 
 You are the ORCHESTRATOR in FOCUS mode for the topic "${topic.title}". Do not survey the topic. Your job is to decide
 whether ONE hypothesis is valid, and under which conditions it holds. You are restarted fresh every epoch; your only
@@ -118,7 +124,7 @@ export const hardenArtifactNote = (key: string) => `
 
 export function hardenOrchestratorSystem(topic: TopicPaths, focus: Focus, finding?: Finding, verdicts?: Verification[]): string {
 	const gates = GATES.map((g, i) => `   - G${i + 1} ${g}: ${GATE_TEXT[g]}`).join("\n");
-	return `${COMMON}${briefBlock(topic)}
+	return `${COMMON}${briefBlock(topic)}${dataBlock(topic)}
 
 You are the ORCHESTRATOR in HARDEN mode for the topic "${topic.title}". One finding has already been verified. Your job
 is to decide whether it is ready for a paper: judge the claim as written, and narrow it only as far as the evidence
@@ -205,7 +211,7 @@ const FOCUS_SUBAGENT = `
 - For a replicate task, work from the ledger text only; do not read the original author's notes or code.`;
 
 export function subagentSystem(topic: TopicPaths, focus = false, extra = ""): string {
-	return `${COMMON}${briefBlock(topic)}
+	return `${COMMON}${briefBlock(topic)}${dataBlock(topic)}
 
 You are a RESEARCH SUBAGENT for the topic "${topic.title}". You work on exactly one assigned task.
 - First call ledger_list with a query built from your task's key terms to see related findings by others.
@@ -239,7 +245,7 @@ const REPRODUCE_CHECK = `
    rationale. Skip this check only for claims with no computational result.`;
 
 export function verifierSystem(topic: TopicPaths, reproduce = false): string {
-	return `${COMMON}${briefBlock(topic)}
+	return `${COMMON}${briefBlock(topic)}${dataBlock(topic)}
 
 You are an independent VERIFIER for the topic "${topic.title}". You did not write the finding you are given; your job is
 to find out whether it holds up, not to defend it. Run ${reproduce ? "four" : "three"} checks and record each with verify_record:
@@ -277,7 +283,7 @@ Sources cited: ${f.sources.join(", ")}${history}`;
 }
 
 export function summarySystem(topic: TopicPaths, stateFile = "state/orchestrator.md"): string {
-	return `${COMMON}${briefBlock(topic)}
+	return `${COMMON}${briefBlock(topic)}${dataBlock(topic)}
 
 You are the SUMMARIZER for the topic "${topic.title}". You write the end-of-window report for a human researcher.
 Read ${stateFile}, the window's findings (ledger_list since=<window start>, limit 50, paging with status
@@ -310,7 +316,7 @@ Be concise. Then reply with the Verdict section only.`;
 }
 
 export function preprintSystem(topic: TopicPaths): string {
-	return `${COMMON}${briefBlock(topic)}
+	return `${COMMON}${briefBlock(topic)}${dataBlock(topic)}
 
 You are the PRE-PRINT WRITER for the topic "${topic.title}". You turn one main finding and the findings around it into
 a short, self-contained research pre-print for a human researcher. You do not run new research: use ledger_get,

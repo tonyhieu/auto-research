@@ -1,15 +1,8 @@
 # Compute sandbox for agent-written Python. Run with --network none (see src/sandbox.ts).
-FROM python:3.12-slim
-RUN pip install --no-cache-dir numpy scipy sympy scikit-learn
-# 20 Newsgroups, fetched at build time (runtime has no network): raw sklearn cache plus 100-d embeddings.
-COPY prep_20ng.py /tmp/prep_20ng.py
-RUN mkdir /data && python /tmp/prep_20ng.py && chmod -R a+rX /data
-# UCI Covertype (581k rows, 7 long-tailed classes), also fetched at build time.
-COPY prep_covtype.py /tmp/prep_covtype.py
-RUN python /tmp/prep_covtype.py && chmod -R a+rX /data
-# MAGIC gamma, California housing (price-quartile classes), Fashion-MNIST: extra datasets for cross-dataset checks.
-COPY prep_extra.py /tmp/prep_extra.py
-RUN python /tmp/prep_extra.py && chmod -R a+rX /data
+# Holds no data: datasets are built into data/<name>/ and mounted read-only per topic (see datasets/).
+FROM python:3.12.13-slim@sha256:401f6e1a67dad31a1bd78e9ad22d0ee0a3b52154e6bd30e90be696bb6a3d7461
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt && mkdir /data
 RUN useradd -m -u 10001 agent
 USER agent
 WORKDIR /work

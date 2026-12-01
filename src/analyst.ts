@@ -10,6 +10,7 @@ import { type Action, type DriverConfig, type SelectDecision, verifiedNovelIds }
 import type { TopicRecord } from "./portfolio.ts";
 import { parseReportName } from "./reports.ts";
 import { validateBrief } from "./brief.ts";
+import { loadRegistry, registrySummary } from "./datasets.ts";
 import { ledgerTools } from "./tools.ts";
 import type { Decider } from "./driver.ts";
 import { claimErrors } from "./schema.ts";
@@ -124,9 +125,9 @@ export function validateSelect(raw: Record<string, unknown> | undefined, ctx: { 
 			const active = ctx.existing.filter((x) => x.status === "active");
 			if (active.length && !ctx.existing.some((x) => x.area === area))
 				return { ok: false, error: `new area ${area} while ${active.map((x) => x.slug).join(", ")} are still active; continue them or open a sibling in their area` };
-			const v = validateBrief(title, typeof d.brief === "string" ? d.brief : "", ctx.existing);
+			const v = validateBrief(title, typeof d.brief === "string" ? d.brief : "", ctx.existing, d.datasets ?? []);
 			if (!v.ok) return { ok: false, error: v.error };
-			return { ok: true, decision: { kind: "new-topic", title: title.trim(), area, brief: v.brief }, rationale };
+			return { ok: true, decision: { kind: "new-topic", title: title.trim(), area, brief: v.brief, datasets: v.datasets }, rationale };
 		}
 		case "idle": {
 			const minutes = Number.isInteger(d.minutes) && (d.minutes as number) >= 1 ? Math.min(d.minutes as number, 240) : ctx.cfg.idleMinutes;
@@ -144,11 +145,13 @@ function selectSystem(): string {
 
 Strategy: deepen-then-roam. Keep advancing a topic (breadth, focus, pre-print) while it still has a worthwhile next step. Open a sibling topic in the same area when the current one is exhausted but the area is not. Only propose a wholly new area once the current area is mined out.
 
-Hard constraint: the CPU sandbox has numpy/scipy/sympy/scikit-learn (no torch) and only two datasets, 20 Newsgroups and UCI Covertype. Every topic, new or old, must be answerable with those or pure simulation. A new topic's brief has its constraints section replaced by the canonical one automatically; write the question, prior work, and method, and keep the data within these limits.
+Hard constraint: the CPU sandbox has numpy/scipy/sympy/scikit-learn (no torch) and only these datasets, each mounted only for topics that opt into it:
+${registrySummary(loadRegistry())}
+Every topic, new or old, must be answerable with its datasets or pure simulation. A new topic's brief has its constraints section replaced by the canonical one automatically; write the question, prior work, and method, and list the dataset names it needs in "datasets" ([] for simulation only).
 
 Decisions (choose exactly one):
 - work: advance an existing topic (give its slug); the per-topic analyst then picks the exact action.
-- new-topic: propose a topic with a title, an area, and a brief (question, prior work, method).
+- new-topic: propose a topic with a title, an area, a brief (question, prior work, method), and datasets (names from the list above).
 - idle: nothing worth running now; wait.
 - stop: shut the driver down.
 
@@ -213,7 +216,9 @@ function analystSystem(): string {
 
 Objective: reach findings that are VERIFIED and NOVEL, where the novelty verdict is "pass", not merely "inconclusive". Treat inconclusive-novelty as weak. A verified+novel finding is a milestone, not a finish: deepen it with focus runs, then commission a pre-print once it holds up.
 
-Hard constraint: the CPU sandbox has numpy/scipy/sympy/scikit-learn (no torch) and only two datasets, 20 Newsgroups and UCI Covertype. Never propose work that needs other data, GPUs, or real LLMs.
+Hard constraint: the CPU sandbox has numpy/scipy/sympy/scikit-learn (no torch) and only the datasets a topic opted into, from:
+${registrySummary(loadRegistry())}
+Never propose work that needs other data, GPUs, or real LLMs.
 
 Guardrails: do not grind one claim; after several focus runs with no payoff, switch to breadth or retire. Retire only when the topic has been deepened and nothing worthwhile remains.
 A last run marked "empty" launched no agents (usually the budget was exhausted): it is no evidence about the topic, so never retire because of it.

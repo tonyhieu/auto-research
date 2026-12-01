@@ -51,7 +51,7 @@ export type Action =
 /** Portfolio-level roaming choice, above the per-topic Action. */
 export type SelectDecision =
 	| { kind: "work"; slug: string }
-	| { kind: "new-topic"; title: string; area: string; brief: string }
+	| { kind: "new-topic"; title: string; area: string; brief: string; /** Registry names; missing means none. */ datasets?: string[] }
 	| { kind: "idle"; minutes: number; reason: string }
 	| { kind: "stop"; reason: string };
 
@@ -104,6 +104,8 @@ export interface DriverConfig {
 	lanes: number;
 	/** Forwarded to bin/research as -c. */
 	concurrency: number;
+	/** Single-topic mode: forwarded to bin/research as -d (names or "none"). */
+	datasets?: string;
 }
 
 export const DEFAULT_CONFIG: DriverConfig = { area: "default", windows: 2, maxConsecutiveFocus: 3, barrenLimit: 2, newTopicCooldownHours: 12, idleMinutes: 30, lanes: 1, concurrency: 3 };

@@ -39,7 +39,8 @@ import {
 } from "./portfolio.ts";
 import { archiveBrief, claimBrief, nextQueuedBrief, QUEUE_DIR } from "./queue.ts";
 import { validateBrief } from "./brief.ts";
-import { ensureTopic, pidAlive, REPO_ROOT, slugify, type TopicPaths } from "./topic.ts";
+import { loadRegistry, parseDatasetsFlag } from "./datasets.ts";
+import { ensureTopic, pidAlive, REPO_ROOT, setTopicDatasets, slugify, type TopicPaths } from "./topic.ts";
 
 /** Launches the harness binaries; injectable so tests drive the loop without real runs. `lane` is set by the roaming loop. */
 export interface Runner {
@@ -101,7 +102,7 @@ interface DriverOpts {
 }
 
 function execute(action: Action, topic: TopicPaths, runner: Runner, cfg: DriverConfig, brief?: string, lane?: number): Promise<number> {
-	const base = ["-t", topic.title, "-n", String("windows" in action ? action.windows : 1), "-c", String(cfg.concurrency)];
+	const base = ["-t", topic.title, "-n", String("windows" in action ? action.windows : 1), "-c", String(cfg.concurrency), ...(cfg.datasets ? ["-d", cfg.datasets] : [])];
 	if (action.kind === "breadth") return runner.research([...base, ...(brief ? ["-b", brief] : [])], lane);
 	if (action.kind === "focus") return runner.research([...base, "-f", action.findingId ?? action.hypothesis ?? ""], lane);
 	if (action.kind === "preprint") return runner.preprint(["-t", topic.title, "-f", action.findingId], lane);
@@ -339,8 +340,9 @@ export async function runPortfolio(opts: PortfolioOpts): Promise<void> {
 	};
 
 	/** Write the brief and add the record in one synchronous step, so dedup in another lane sees it. */
-	const seedTopic = (topic: TopicPaths, brief: string, area: string, stampNewTopic: boolean) => {
+	const seedTopic = (topic: TopicPaths, brief: string, area: string, stampNewTopic: boolean, datasets: string[]) => {
 		writeFileSync(topic.brief, brief.endsWith("\n") ? brief : `${brief}\n`);
+		setTopicDatasets(topic, datasets);
 		const p = readPortfolio(root);
 		topicRecord(p, topic.slug, topic.title, area);
 		// Cooldown counts from creation, not from the end of the (hours-long) first run.
@@ -373,8 +375,8 @@ export async function runPortfolio(opts: PortfolioOpts): Promise<void> {
 		// Human briefs take priority over the selector.
 		const queued = nextQueuedBrief(queueDir);
 		if (queued) {
-			const entry: Decision = { ts: now(), lane: n, rationale: `human brief from queue: ${queued.title}`, select: { kind: "new-topic", title: queued.title, area: cfg.area, brief: "" } };
-			const v = validateBrief(queued.title, queued.brief, existing);
+			const entry: Decision = { ts: now(), lane: n, rationale: `human brief from queue: ${queued.title}`, select: { kind: "new-topic", title: queued.title, area: cfg.area, brief: "", datasets: queued.datasets } };
+			const v = validateBrief(queued.title, queued.brief, existing, queued.datasets);
 			if (!v.ok) {
 				archiveBrief(queued.file, "rejected", v.error);
 				llog(`[queue] rejected ${queued.title}: ${v.error}`);
@@ -384,7 +386,7 @@ export async function runPortfolio(opts: PortfolioOpts): Promise<void> {
 			// Claimed before the mutex is released, so no other lane can take it.
 			const briefFile = claimBrief(queued.file);
 			const topic = ensureTopic(queued.title, topicsRoot);
-			seedTopic(topic, v.brief, cfg.area, false);
+			seedTopic(topic, v.brief, cfg.area, false, v.datasets);
 			llog(`[queue] starting ${topic.slug}`);
 			return claimRun(n, topic, { kind: "breadth", windows: cfg.windows }, entry, undefined, briefFile);
 		}
@@ -410,7 +412,7 @@ export async function runPortfolio(opts: PortfolioOpts): Promise<void> {
 				return { kind: "idle", minutes: cfg.idleMinutes };
 			}
 			const topic = ensureTopic(decision.title, topicsRoot);
-			seedTopic(topic, decision.brief, decision.area, true);
+			seedTopic(topic, decision.brief, decision.area, true, decision.datasets ?? []);
 			return claimRun(n, topic, { kind: "breadth", windows: cfg.windows }, entry);
 		}
 		// work: refuse a topic another lane or an external run already holds.
@@ -542,7 +544,7 @@ function outcomeOf(rec: TopicRecord | undefined, topic: TopicPaths, code: number
 	return { reason, exitCode: code, findings: after.length, verifiedNovel: rec?.verifiedNovel };
 }
 
-// Entry point: driver -t "Topic" [-b brief.md] [-a area] [-c n] [--heuristic]  |  driver [-p lanes] [-c n] (roam across the portfolio)
+// Entry point: driver -t "Topic" [-b brief.md] [-d name,...|none] [-a area] [-c n] [--heuristic]  |  driver [-p lanes] [-c n] (roam across the portfolio)
 if (import.meta.filename === process.argv[1] || process.argv[1]?.endsWith("driver.ts")) {
 	const envFile = join(REPO_ROOT, ".env");
 	if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -550,6 +552,7 @@ if (import.meta.filename === process.argv[1] || process.argv[1]?.endsWith("drive
 		options: {
 			topic: { type: "string", short: "t" },
 			brief: { type: "string", short: "b" },
+			datasets: { type: "string", short: "d" },
 			area: { type: "string", short: "a" },
 			parallel: { type: "string", short: "p" },
 			concurrency: { type: "string", short: "c", default: "3" },
@@ -565,6 +568,18 @@ if (import.meta.filename === process.argv[1] || process.argv[1]?.endsWith("drive
 	if (values.parallel !== undefined && values.topic) {
 		console.error("-p does not apply to single-topic mode (-t)");
 		process.exit(2);
+	}
+	if (values.datasets !== undefined) {
+		if (!values.topic) {
+			console.error("-d needs -t; roaming topics get their datasets from the analyst or a queued brief");
+			process.exit(2);
+		}
+		try {
+			parseDatasetsFlag(values.datasets, loadRegistry());
+		} catch (e) {
+			console.error((e as Error).message);
+			process.exit(2);
+		}
 	}
 	const log = (l: string) => console.log(l);
 	for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(130));
@@ -586,7 +601,7 @@ if (import.meta.filename === process.argv[1] || process.argv[1]?.endsWith("drive
 		process.exit(2);
 	}
 	const topic = ensureTopic(values.topic);
-	const cfg: DriverConfig = { ...DEFAULT_CONFIG, concurrency, ...(values.area ? { area: values.area } : {}), ...(values.brief ? { brief: values.brief } : {}) };
+	const cfg: DriverConfig = { ...DEFAULT_CONFIG, concurrency, ...(values.area ? { area: values.area } : {}), ...(values.brief ? { brief: values.brief } : {}), ...(values.datasets !== undefined ? { datasets: values.datasets } : {}) };
 	const decide = values.heuristic ? heuristicDecider : makeAnalyst(await ModelRuntime.create(), log);
 	await runDriver({ topic, root: PORTFOLIO_DIR, runner: defaultRunner, cfg, decide, log });
 }

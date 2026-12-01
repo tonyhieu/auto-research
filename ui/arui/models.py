@@ -148,3 +148,4 @@ class TopicMeta(BaseModel):  # topic.json
     slug: str
     title: str
     created: datetime
+    datasets: list[str] = []  # opted-in registry names (datasets/<name>/)

@@ -3,7 +3,7 @@ import json
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from arui.models import Finding, FindingInput, FocusRecord, RunEnd, RunEvent, RunStart, Task, VerdictInput, Verification
+from arui.models import Finding, FindingInput, FocusRecord, RunEnd, RunEvent, RunStart, Task, TopicMeta, VerdictInput, Verification
 
 PAPER = "a" * 40
 FINDING_INPUT = {
@@ -146,3 +146,10 @@ def test_server_models_parse_harness_shapes():
     )
     end = events.validate_python({"event": "end", "runId": "r-1a2b3c4d", "ts": "2026-11-09T04:00:00Z", "exitCode": 0, "reason": "complete", "findings": 312})
     assert isinstance(start, RunStart) and isinstance(end, RunEnd)
+
+
+def test_topic_meta_datasets():
+    meta = {"slug": "t", "title": "T", "created": "2026-11-09T03:18:22.920Z"}
+    assert ok(TopicMeta, meta).datasets == []
+    assert ok(TopicMeta, {**meta, "datasets": ["covtype", "magic"]}).datasets == ["covtype", "magic"]
+    bad(TopicMeta, {**meta, "datasets": "covtype"})

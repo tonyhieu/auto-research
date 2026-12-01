@@ -1,0 +1,10 @@
+{
+  "name": "fmnist",
+  "files": {
+    "fmnist.npz": "1d8bbfbd7d66a8cc732af13d364e22e1c8ff82a1fb75eefbe0a43571a1f396c9"
+  },
+  "description": "`/data/fmnist.npz` holds Fashion-MNIST (70,000 28x28 grayscale images, train then test) as `X_u8` (784 raw pixels, uint8 0-255), `X50` (50-d PCA of pixels scaled to [0,1], float32), `y` (10 balanced clothing classes), `class_names`.",
+  "source": "https://github.com/zalandoresearch/fashion-mnist",
+  "license": "MIT",
+  "citation": "Xiao, H., Rasul, K., & Vollgraf, R. (2017). Fashion-MNIST: a novel image dataset for benchmarking machine learning algorithms. arXiv:1708.07747."
+}
