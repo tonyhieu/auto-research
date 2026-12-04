@@ -225,6 +225,9 @@ You are a RESEARCH SUBAGENT for the topic "${topic.title}". You work on exactly 
   Gaps, insights, and derivations are checked by an independent verifier.
 - One derivation per lemma; cite earlier lemmas by finding id in steps (by f-xxxxxxxx) and in sources. Record
   empirical validation of a derivation as a separate insight citing the derivation's id.
+- A derivation needs \`proof.check\`, a Python script built on \`archeck\` (identity for each step justified by I<k>, search over
+  the regime box for each inequality, certify for the final inequality when it has at most 4 parameters on a bounded
+  box; finish with done()). ledger_add runs it and rejects the finding with its output if it fails; try it with python_run first.
 - Each finding has a short title and one atomic claim on a single line. Write the evidence in Markdown: bullets for
   what each source shows, and results as a table.
 - Use python_run for quick numeric/symbolic sanity checks or toy experiments behind an insight. Optionally put a
@@ -259,7 +262,11 @@ const PROOF_CHECK = `
      the adversary's knowledge). Overreach is a fail.
    - Run your own python_run counterexample search at the domain edges (boundaries of each regime assumption, limits
      such as h→0, r→∞, large d). A counterexample inside the stated domain is a fail.
-   pass only if every step holds and nothing is hidden; inconclusive if a step needs a source you could not check,
+   - Call proof_run: it reruns the author's check script verbatim. Judge whether the script checks the claim as stated
+     (same constants, same domain as the regime assumptions, same direction of inequality); a script that checks a
+     different statement fails, even if it exits 0. Only symbolic identity and certify checks are certified; numeric
+     identities and searches are evidence, so search outside the author's search box yourself.
+   pass only if every step holds, nothing is hidden, and proof_run exits 0; inconclusive if a step needs a source you could not check,
    or cites a lemma (finding id) that is not verified yet.`;
 
 /** Adversarial check for derivations: attack the assumptions, since the proof check audits the steps. */
@@ -304,7 +311,7 @@ export function verifierPrompt(f: Finding, prior: Verification[] = [], followUps
 
 Claim: ${f.claim}
 
-Evidence given: ${f.evidence}${experimentText(f)}${proofText(f)}
+Evidence given: ${f.evidence}${experimentText(f)}${proofText(f)}${f.proof?.check ? `\nCheck script (proof_run reruns it verbatim):\n\`\`\`python\n${f.proof.check}\n\`\`\`` : ""}
 
 Sources cited: ${f.sources.join(", ")}${history}`;
 }

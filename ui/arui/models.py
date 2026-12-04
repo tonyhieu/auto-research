@@ -30,7 +30,7 @@ class Assumption(Record):
 class Proof(Record):
     assumptions: list[Assumption] = Field(min_length=1, max_length=12, description="The full list of assumptions the result needs, not a summary.")
     steps: str = Field(min_length=40, max_length=6000, description="Markdown numbered list; each step ends with its justification.")
-    check: str | None = Field(None, max_length=12000, description="Optional. Python check script.")
+    check: str | None = Field(None, max_length=12000, description="Required for new derivations (ledger_add rejects one without it; older ones may lack it). Python script run in the sandbox: one CHECK line per check, non-zero exit on failure.")
 
 
 class FindingInput(Record):  # ledger_add parameters
