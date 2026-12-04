@@ -11,6 +11,7 @@ import {
 	enqueueVerifyTasks,
 	listTasks,
 	loadFindings,
+	readFindings,
 	readVerifications,
 	type Finding,
 	type Verification,
@@ -19,7 +20,7 @@ import {
 	updateTask,
 } from "../src/ledger.ts";
 import { ensureTopic } from "../src/topic.ts";
-import { BASE_CHECKS, focusVerdictTool, ledgerTools, makePythonTool, trackFetches, verifyTool } from "../src/tools.ts";
+import { BASE_CHECKS, focusVerdictTool, ledgerTools, makePythonTool, PROOF_CHECK_SEC, proofRunTool, sandboxBudget, trackFetches, verifyTool } from "../src/tools.ts";
 import { resolveFocus, scopeProblems } from "../src/focus.ts";
 
 const F: Finding = { id: "f1", ts: "t0", author: "a", title: "t", claim: "c", evidence: "e", sources: ["p"], status: "unverified", kind: "insight" };
@@ -27,6 +28,8 @@ const v = (check: Verification["check"], verdict: Verification["verdict"], ts: s
 	id: `v-${ts}`, ts, findingId: "f1", check, verdict, rationale: "", sources: [], by: "ver",
 });
 const derive = (...vs: Verification[]) => applyVerifications([F], vs)[0];
+/** Plain JSON view of a tool's parameters (drops TypeBox's symbol keys). */
+const json = (x: unknown) => JSON.parse(JSON.stringify(x));
 
 test("status: citation+adversarial pass verifies; either failing refutes; novelty is separate", () => {
 	assert.equal(derive().status, "unverified");
@@ -122,6 +125,101 @@ test("verify_record: a proof verdict needs the verifier's own python_run", async
 	runs = 1;
 	await call({ check: "proof", verdict: "pass", rationale: why("searched the box edges"), sources: [] });
 	assert.equal(readVerifications(t.verifications)[0].check, "proof");
+});
+
+const PROOF = {
+	assumptions: [{ id: "A1", type: "regime" as const, statement: "n >= 100 and h >= 0.3." }],
+	steps: "1. The gap expands to a square, by I1.\n2. The gap is nonnegative on the box, by A1.\n3. Done, by step 2.",
+	check: "from archeck import *\nidentity('I1', '(x+1)**2', 'x**2+2*x+1', ['x'])\ndone()",
+};
+/** A fake sandbox that prints `stdout` and exits `exitCode`, recording each script and timeout it gets. */
+const fakeRun = (stdout: string, exitCode = 0, seen: [string, number][] = []) => async (code: string, sec = 60) => {
+	seen.push([code, sec]);
+	return { exitCode, output: stdout, stdout, stderr: "", timedOut: false };
+};
+const derivationInput = (proof: object) => ({ kind: "derivation", title: "A derived bound", claim: "The gap is nonnegative for n at least 100.", evidence: VALID.evidence, sources: [PAPER], proof });
+
+test("ledger_add runs a derivation's check script and rejects it unless it passes", async () => {
+	const t = ensureTopic("vpc", mkdtempSync(join(tmpdir(), "ar-")));
+	const add = (stdout: string, exitCode = 0, proof: object = PROOF) =>
+		ledgerTools(t, "sub-1", undefined, { sandbox: sandboxBudget({ run: fakeRun(stdout, exitCode) }) }).add.execute("id", derivationInput(proof) as never, undefined, undefined, {} as never);
+	const ok = "CHECK I1 identity PASS  (x+1)**2\nCHECK C1 search PASS  min_gap=0.2\nSUMMARY checks=2 failed=none";
+	await assert.rejects(() => add("CHECK I1 identity FAIL  differs", 1), /proof.check exited 1; nothing recorded[\s\S]*CHECK I1 identity FAIL/);
+	await assert.rejects(() => add("all good"), /printed no CHECK lines/);
+	await assert.rejects(() => add("CHECK I1 identity FAIL  differs"), /printed FAIL for I1 but exited 0/);
+	await assert.rejects(() => add("CHECK C1 search PASS  min_gap=0.2"), /no CHECK line for I1, cited in steps/);
+	assert.equal(readFindings(t.ledger).length, 0);
+	const r = await add(ok);
+	assert.match(JSON.stringify(r), /Check script passed. Certified: I1. Evidence only: C1./);
+	assert.deepEqual(readFindings(t.ledger)[0].proof, PROOF);
+});
+
+test("ledger_add: the check script shares the agent's sandbox budget and runs only on a valid record", async () => {
+	const t = ensureTopic("vpb", mkdtempSync(join(tmpdir(), "ar-")));
+	const seen: [string, number][] = [];
+	const sandbox = sandboxBudget({ budgetSec: 100, run: fakeRun("CHECK I1 identity PASS  x", 0, seen) });
+	const secs: number[] = [];
+	const { add } = ledgerTools(t, "sub-1", undefined, { sandbox, onRun: (s) => secs.push(s) });
+	const call = (p: object) => add.execute("id", p as never, undefined, undefined, {} as never);
+	await assert.rejects(() => call({ ...derivationInput(PROOF), evidence: "short" }), /invalid finding: \/evidence/);
+	assert.equal(seen.length, 0, "an invalid record never reaches the sandbox");
+	await call(derivationInput(PROOF));
+	assert.deepEqual(seen, [[PROOF.check, 100]], "capped at what is left of the budget");
+	assert.equal(secs.length, 1);
+	assert.ok(PROOF_CHECK_SEC > 100);
+	// python_run on the same budget sees the same remaining time.
+	assert.match(JSON.stringify(await makePythonTool({ sandbox }).execute("id", { code: "x" } as never, undefined, undefined, {} as never)), /time left 100s/);
+	assert.equal(seen[1][1], 60);
+	// Once the budget is used up, the script is stored unrun for the verifier.
+	const spent = sandboxBudget({ budgetSec: 0 });
+	const r = await ledgerTools(t, "sub-1", undefined, { sandbox: spent }).add.execute("id", derivationInput(PROOF) as never, undefined, undefined, {} as never);
+	assert.match(JSON.stringify(r), /not run \(sandbox time used up\)/);
+});
+
+test("proof_run reruns the stored script verbatim; verify_record needs a proof_run call and a pass needs exit 0", async () => {
+	const t = ensureTopic("vpr", mkdtempSync(join(tmpdir(), "ar-")));
+	const f = appendFinding(t.ledger, { ...VALID, author: "a", kind: "derivation", claim: "The gap is nonnegative for n >= 100.", proof: PROOF, status: "unverified" });
+	const codes: (number | null)[] = [];
+	const seen: [string, number][] = [];
+	let exitCode = 1;
+	const sandbox = sandboxBudget({ run: async (code, sec) => fakeRun(exitCode ? "CHECK I1 identity FAIL  x" : "CHECK I1 identity PASS  x", exitCode, seen)(code, sec) });
+	const run = proofRunTool(t, f.id, sandbox, (c) => codes.push(c));
+	assert.deepEqual(json(run.parameters).properties, {}, "no arguments");
+	const tool = verifyTool(t, f.id, "ver-1", () => 0, [...BASE_CHECKS, "proof"], () => 1, undefined, false, () => codes);
+	const call = (p: object) => tool.execute("id", p as never, undefined, undefined, {} as never);
+	const rec = (verdict: string) => call({ check: "proof", verdict, rationale: why("audited"), sources: [] });
+	await assert.rejects(() => rec("inconclusive"), /needs a proof_run call/);
+	assert.match(JSON.stringify(await run.execute("id", {} as never, undefined, undefined, {} as never)), /exit 1[\s\S]*Certified: none/);
+	assert.deepEqual(seen, [[PROOF.check, PROOF_CHECK_SEC]], "the stored script, verbatim");
+	await assert.rejects(() => rec("pass"), /proof pass needs a proof_run that exits 0/);
+	exitCode = 0;
+	await run.execute("id", {} as never, undefined, undefined, {} as never);
+	await rec("pass");
+	assert.deepEqual(codes, [1, 0]);
+	assert.equal(readVerifications(t.verifications).length, 1);
+
+	// A derivation recorded before check scripts were required can only be inconclusive or fail.
+	const old = appendFinding(t.ledger, { ...VALID, author: "a", kind: "derivation", claim: "An older lemma about n >= 100.", proof: { assumptions: PROOF.assumptions, steps: PROOF.steps }, status: "unverified" });
+	const oldCodes: (number | null)[] = [];
+	assert.match(JSON.stringify(await proofRunTool(t, old.id, sandbox, (c) => oldCodes.push(c)).execute("id", {} as never, undefined, undefined, {} as never)), /no check script/);
+	const oldTool = verifyTool(t, old.id, "ver-2", () => 0, [...BASE_CHECKS, "proof"], () => 1, undefined, false, () => oldCodes);
+	await assert.rejects(() => oldTool.execute("id", { check: "proof", verdict: "pass", rationale: why("x"), sources: [] } as never, undefined, undefined, {} as never), /exits 0/);
+	await oldTool.execute("id", { check: "proof", verdict: "inconclusive", rationale: why("no script"), sources: [] } as never, undefined, undefined, {} as never);
+});
+
+test("proof_run: a timed-out or refused run cannot back a pass but leaves inconclusive recordable", async () => {
+	const t = ensureTopic("vpt", mkdtempSync(join(tmpdir(), "ar-")));
+	const f = appendFinding(t.ledger, { ...VALID, author: "a", kind: "derivation", claim: "The gap is nonnegative for n >= 100.", proof: PROOF, status: "unverified" });
+	const codes: (number | null)[] = [];
+	const slow = sandboxBudget({ run: async () => ({ exitCode: null, output: "", stdout: "", stderr: "", timedOut: true }) });
+	assert.match(JSON.stringify(await proofRunTool(t, f.id, slow, (c) => codes.push(c)).execute("id", {} as never, undefined, undefined, {} as never)), /timed out/);
+	const spent = sandboxBudget({ budgetSec: 0 });
+	assert.match(JSON.stringify(await proofRunTool(t, f.id, spent, (c) => codes.push(c)).execute("id", {} as never, undefined, undefined, {} as never)), /refused/);
+	assert.deepEqual(codes, [null, null]);
+	const tool = verifyTool(t, f.id, "ver-1", () => 0, [...BASE_CHECKS, "proof"], () => 1, undefined, false, () => codes);
+	const rec = (verdict: string) => tool.execute("id", { check: "proof", verdict, rationale: why("x"), sources: [] } as never, undefined, undefined, {} as never);
+	await assert.rejects(() => rec("pass"), /exits 0/);
+	await rec("inconclusive");
 });
 
 test("focus: same target reuses its key and state; verify tasks scoped to the focus run's findings", () => {

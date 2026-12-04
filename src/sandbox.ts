@@ -7,7 +7,7 @@ import { REPO_ROOT } from "./topic.ts";
 
 // Agent-written Python runs in Docker: no network, capped memory/CPU/pids,
 // read-only root, non-root user. Built from sandbox/Dockerfile; holds no data (see datasets.ts).
-export const SANDBOX_IMAGE = "auto-research-py:5";
+export const SANDBOX_IMAGE = "auto-research-py:6";
 const MAX_OUTPUT = 8000;
 // Names of running containers, so the process can kill them on exit.
 const live = new Set<string>();

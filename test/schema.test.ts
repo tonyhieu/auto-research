@@ -89,10 +89,13 @@ test("proof is required iff the finding is a derivation, for appendFinding and l
 	const { add } = ledgerTools(t, "sub-1");
 	const call = (p: object) => add.execute("id", { kind: "insight", title: "A derived bound", claim: "The gap is nonnegative for n at least 100.", evidence: VALID.evidence, sources: [PAPER], ...p } as never, undefined, undefined, {} as never);
 	await assert.rejects(() => call({ kind: "derivation", proof: null }), /proof is required/);
+	await assert.rejects(() => call({ kind: "derivation", proof: PROOF }), /needs proof.check/);
 	await call({ proof: null });
-	await call({ kind: "derivation", proof: PROOF });
+	// No sandbox here, so the script is stored unrun for the verifier.
+	const withCheck = { ...PROOF, check: "print('CHECK C1 search PASS  min_gap=0')" };
+	assert.match(JSON.stringify(await call({ kind: "derivation", proof: withCheck })), /not run \(no sandbox\)/);
 	const [ins, der] = readFindings(t.ledger);
-	assert.deepEqual(["proof" in ins, der.proof], [false, PROOF]);
+	assert.deepEqual(["proof" in ins, der.proof], [false, withCheck]);
 });
 
 test("focus_verdict needs titles and links the narrowed finding in the verdict's focus field", async () => {

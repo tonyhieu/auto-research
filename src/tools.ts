@@ -19,8 +19,8 @@ import {
 	type Finding,
 	type VerificationCheck,
 } from "./ledger.ts";
-import { runPython } from "./sandbox.ts";
-import { findingFields, findingInputParams, RATIONALE_MAX, verdictInputParams } from "./schema.ts";
+import { type PythonResult, runPython } from "./sandbox.ts";
+import { assertFinding, findingFields, findingInputParams, RATIONALE_MAX, verdictInputParams } from "./schema.ts";
 import { formatPaper, getPaper, searchPapers } from "./s2.ts";
 import type { TopicPaths } from "./topic.ts";
 
@@ -45,6 +45,67 @@ export const proofText = (f: Pick<Finding, "proof">) =>
 	f.proof
 		? `\nAssumptions:\n${f.proof.assumptions.map((a) => `- ${a.id} (${a.type}): ${a.statement}`).join("\n")}\nProof steps:\n${f.proof.steps}`
 		: "";
+
+/** Sandbox cap for a derivation's check script, at ledger_add and in proof_run. */
+export const PROOF_CHECK_SEC = 120;
+
+/** One `CHECK <id> <type> <status>  <detail>` line printed by a derivation's check script (detail is not parsed). */
+export interface CheckLine {
+	id: string;
+	type: string;
+	status: string;
+}
+
+export const checkLines = (stdout: string): CheckLine[] =>
+	[...stdout.matchAll(/^CHECK (\S+) (\S+) (\S+)/gm)].map(([, id, type, status]) => ({ id, type, status }));
+
+/** Only symbolic identities and interval certifies are certified; numeric identities and searches are evidence. */
+export function checkSummary(lines: CheckLine[]): string {
+	const certified = lines.filter((c) => c.status === "PASS" && (c.type === "identity" || c.type === "certify"));
+	const evidence = lines.filter((c) => c.status === "PASS-NUMERIC" || (c.status === "PASS" && c.type === "search"));
+	const ids = (cs: CheckLine[]) => cs.map((c) => c.id).join(", ") || "none";
+	return `Certified: ${ids(certified)}. Evidence only: ${ids(evidence)}.`;
+}
+
+/** Why a check script run does not admit its derivation; undefined when it does. */
+export function checkProblem(r: PythonResult, steps: string): string | undefined {
+	if (r.timedOut) return "timed out";
+	if (r.exitCode !== 0) return `exited ${r.exitCode}`;
+	const lines = checkLines(r.stdout);
+	if (!lines.length) return "printed no CHECK lines";
+	const failed = lines.filter((c) => c.status === "FAIL");
+	if (failed.length) return `printed FAIL for ${failed.map((c) => c.id).join(", ")} but exited 0`;
+	const cited = new Set([...steps.matchAll(/\bby (I[0-9]+)\b/g)].map((m) => m[1]));
+	const missing = [...cited].filter((id) => !lines.some((c) => c.id === id));
+	if (missing.length) return `has no CHECK line for ${missing.join(", ")}, cited in steps`;
+	return undefined;
+}
+
+export interface SandboxRun extends PythonResult {
+	sec: number;
+}
+
+/** One agent's sandbox wall-time budget, shared by python_run, ledger_add's check script, and proof_run. */
+export function sandboxBudget({ budgetSec = Infinity, datasets = [] as string[], run = runPython } = {}) {
+	let used = 0;
+	return {
+		budgetSec,
+		left: () => budgetSec - used,
+		/** Runs with the timeout clamped to what is left; undefined once the budget is used up. */
+		async run(code: string, timeoutSec: number): Promise<SandboxRun | undefined> {
+			const left = budgetSec - used;
+			if (left < 1) return undefined;
+			const timeout = Math.max(1, Math.floor(Math.min(timeoutSec, left)));
+			used += timeout; // reserve before awaiting so calls that still overlap only see what is left
+			const start = Date.now();
+			const r = await run(code, timeout, { datasets });
+			const sec = (Date.now() - start) / 1000;
+			used -= timeout - sec; // refund the unused part of the reservation
+			return { ...r, sec };
+		},
+	};
+}
+export type SandboxBudget = ReturnType<typeof sandboxBudget>;
 
 /** paper_search; `onSearch` lets a caller count calls (verifiers must actually search before a novelty verdict). */
 export function searchTool(onSearch?: () => void) {
@@ -118,16 +179,33 @@ export function trackFetches(tool: ToolDefinition, sink: Set<string>): ToolDefin
 	} as ToolDefinition;
 }
 
-export function ledgerTools(topic: TopicPaths, author: string, taskId?: string) {
+/** `proofCheck` runs a derivation's check script at ledger_add; without it (no sandbox) the verifier runs it instead. */
+export function ledgerTools(topic: TopicPaths, author: string, taskId?: string, proofCheck?: { sandbox: SandboxBudget; onRun?: (sec: number) => void }) {
 	const add = defineTool({
 		name: "ledger_add",
 		label: "Add finding",
 		description:
-			"Record one atomic finding in the shared research ledger. Every claim must cite sources (paperIds or finding ids) you actually retrieved. Gaps and insights are independently verified later (citations, refutation attempt, novelty search). kind: literature = what the cited papers show; gap = an absence claim (no paper among those checked does X); insight = your own inference, hypothesis, or prediction; derivation = a mathematical statement (identity, inequality, bound, closed form) under stated assumptions, with `proof` (the full assumptions block and numbered steps, each ending with its justification: by A<k>, by I<k>, by <sourceId> <theorem/eq>, by step <k>, or algebra). Only derivations take `proof`. One derivation per lemma, citing earlier lemmas by finding id in steps (by f-xxxxxxxx) and in sources; record empirical validation as a separate insight citing the derivation's id.",
+			"Record one atomic finding in the shared research ledger. Every claim must cite sources (paperIds or finding ids) you actually retrieved. Gaps and insights are independently verified later (citations, refutation attempt, novelty search). kind: literature = what the cited papers show; gap = an absence claim (no paper among those checked does X); insight = your own inference, hypothesis, or prediction; derivation = a mathematical statement (identity, inequality, bound, closed form) under stated assumptions, with `proof` (the full assumptions block and numbered steps, each ending with its justification: by A<k>, by I<k>, by <sourceId> <theorem/eq>, by step <k>, or algebra). Only derivations take `proof`, and a derivation needs `proof.check`: a self-contained Python script that prints one `CHECK <id> <identity|search|certify> <PASS|PASS-NUMERIC|FAIL>  <detail>` line per check and exits non-zero if any fails (`from archeck import identity, search, certify, done` prints them for you). It needs a CHECK I<k> for every step justified by I<k>, a search over the regime box for every inequality in the claim, and a certify for the final inequality when it has at most 4 free parameters on a bounded box. ledger_add runs it in the sandbox (120 s, from your sandbox time) and rejects the call with its output unless it exits 0 with at least one CHECK line. One derivation per lemma, citing earlier lemmas by finding id in steps (by f-xxxxxxxx) and in sources; record empirical validation as a separate insight citing the derivation's id.",
 		parameters: findingInputParams,
 		async execute(_id, p) {
-			const f = appendFinding(topic.ledger, { author, taskId, ...p, experiment: p.experiment ?? undefined, proof: p.proof ?? undefined, status: "unverified" });
-			return text(`Recorded ${f.id}.`);
+			const record = { author, taskId, ...p, experiment: p.experiment ?? undefined, proof: p.proof ?? undefined, status: "unverified" as const };
+			let note = "";
+			if (record.kind === "derivation" && record.proof) {
+				if (!record.proof.check) throw new Error("A derivation needs proof.check, a Python check script (see the ledger_add description); nothing recorded.");
+				// Validate before spending sandbox time on a record that would be rejected anyway.
+				assertFinding({ id: "f-00000000", ts: new Date().toISOString(), ...record });
+				const r = proofCheck && (await proofCheck.sandbox.run(record.proof.check, PROOF_CHECK_SEC));
+				if (r) {
+					proofCheck?.onRun?.(r.sec);
+					const problem = checkProblem(r, record.proof.steps);
+					if (problem) throw new Error(`proof.check ${problem}; nothing recorded. Fix the script or the steps and call ledger_add again. Output:\n${r.output || "(no output)"}`);
+					note = ` Check script passed. ${checkSummary(checkLines(r.stdout))}`;
+				} else {
+					note = ` Its check script was not run (${proofCheck ? "sandbox time used up" : "no sandbox"}); the verifier will run it.`;
+				}
+			}
+			const f = appendFinding(topic.ledger, record);
+			return text(`Recorded ${f.id}.${note}`);
 		},
 	});
 	const list = defineTool({
@@ -197,6 +275,8 @@ export function verifyTool(
 	fetched?: () => ReadonlySet<string>,
 	/** Computational finding with a sandbox: an adversarial verdict must rest on the verifier's own python_run. */
 	adversarialNeedsRun = false,
+	/** Exit codes of this session's proof_run calls (null: timed out or no script); given only when proof_run is offered. */
+	proofRuns?: () => readonly (number | null)[],
 ): ToolDefinition {
 	return defineTool({
 		name: "verify_record",
@@ -224,6 +304,12 @@ export function verifyTool(
 				throw new Error(
 					"A proof verdict (including inconclusive) needs your own python_run counterexample search in this session, at the edges of the stated domain (boundaries of each regime assumption and limits such as h->0, r->inf, large d).",
 				);
+			}
+			if (p.check === "proof" && proofRuns && !proofRuns().length) {
+				throw new Error("A proof verdict (including inconclusive) needs a proof_run call first: it reruns the author's check script verbatim.");
+			}
+			if (p.check === "proof" && p.verdict === "pass" && proofRuns && !proofRuns().includes(0)) {
+				throw new Error("A proof pass needs a proof_run that exits 0. If the stored script fails, times out, or is missing, record fail or inconclusive.");
 			}
 			if (p.check === "adversarial" && adversarialNeedsRun && runs() < 1) {
 				throw new Error(
@@ -255,12 +341,13 @@ export interface PythonToolOptions {
 	/** The topic's datasets, mounted under /data for every call. */
 	datasets?: string[];
 	run?: typeof runPython;
+	/** Budget shared with the agent's other sandbox tools; replaces budgetSec, datasets, and run. */
+	sandbox?: SandboxBudget;
 }
 
 /** python_run with a per-call cap and a per-agent wall-time budget. Create one instance per agent. */
-export function makePythonTool({ maxSec = 300, budgetSec = Infinity, onRun, datasets = [], run = runPython }: PythonToolOptions = {}) {
-	let used = 0;
-	const budgetNote = Number.isFinite(budgetSec) ? ` Total sandbox time per agent is ${Math.round(budgetSec / 60)} min; each result reports what is left.` : "";
+export function makePythonTool({ maxSec = 300, budgetSec = Infinity, onRun, datasets = [], run = runPython, sandbox = sandboxBudget({ budgetSec, datasets, run }) }: PythonToolOptions = {}) {
+	const budgetNote = Number.isFinite(sandbox.budgetSec) ? ` Total sandbox time per agent is ${Math.round(sandbox.budgetSec / 60)} min; each result reports what is left.` : "";
 	return defineTool({
 		name: "python_run",
 		label: "Run Python",
@@ -269,21 +356,42 @@ export function makePythonTool({ maxSec = 300, budgetSec = Infinity, onRun, data
 			code: Type.String(),
 			timeout_sec: Type.Optional(Type.Integer({ minimum: 1, maximum: maxSec, default: 60 })),
 		}),
-		// One container per agent at a time; the reservation below keeps the budget correct regardless.
+		// One container per agent at a time; sandboxBudget's reservation keeps the budget correct regardless.
 		executionMode: "sequential",
 		async execute(_id, p) {
-			const left = budgetSec - used;
-			if (left < 1) return text("[refused] Sandbox time budget for this agent is used up. Record what you have and finish; note any experiment left unrun.");
-			const timeout = Math.max(1, Math.floor(Math.min(p.timeout_sec ?? 60, maxSec, left)));
-			used += timeout; // reserve before awaiting so calls that still overlap only see what is left
-			const start = Date.now();
-			const r = await run(p.code, timeout, { datasets });
-			const sec = (Date.now() - start) / 1000;
-			used -= timeout - sec; // refund the unused part of the reservation
-			onRun?.(sec);
-			const status = r.timedOut ? "timed out" : `exit ${r.exitCode}`;
-			const remaining = Number.isFinite(budgetSec) ? `; sandbox time left ${Math.max(0, Math.round(budgetSec - used))}s` : "";
-			return text(`[${status}${remaining}]\n${r.output || "(no output)"}`);
+			const r = await sandbox.run(p.code, Math.min(p.timeout_sec ?? 60, maxSec));
+			if (!r) return text("[refused] Sandbox time budget for this agent is used up. Record what you have and finish; note any experiment left unrun.");
+			onRun?.(r.sec);
+			return text(`[${runStatus(r, sandbox)}]\n${r.output || "(no output)"}`);
+		},
+	});
+}
+
+const runStatus = (r: SandboxRun, sandbox: SandboxBudget) =>
+	`${r.timedOut ? "timed out" : `exit ${r.exitCode}`}${Number.isFinite(sandbox.budgetSec) ? `; sandbox time left ${Math.max(0, Math.round(sandbox.left()))}s` : ""}`;
+
+/** proof_run: reruns finding `findingId`'s stored check script verbatim; `onRun` gets each call's exit code. */
+export function proofRunTool(topic: TopicPaths, findingId: string, sandbox: SandboxBudget, onRun?: (exitCode: number | null, sec: number) => void) {
+	return defineTool({
+		name: "proof_run",
+		label: "Run proof check",
+		description: `Run finding ${findingId}'s stored check script (proof.check) verbatim in the sandbox (${PROOF_CHECK_SEC}s cap, from your sandbox time) and return its output. Takes no arguments; you cannot edit the script. A proof pass needs a run that exits 0.`,
+		parameters: Type.Object({}),
+		executionMode: "sequential",
+		async execute() {
+			const script = readFindings(topic.ledger).find((f) => f.id === findingId)?.proof?.check;
+			if (!script) {
+				onRun?.(null, 0);
+				return text(`Finding ${findingId} has no check script, so its proof cannot pass; record proof as inconclusive or fail.`);
+			}
+			const r = await sandbox.run(script, PROOF_CHECK_SEC);
+			if (!r) {
+				// Counted as a run that did not pass, so inconclusive and fail stay recordable.
+				onRun?.(null, 0);
+				return text("[refused] Sandbox time budget for this agent is used up, so the proof cannot pass; record proof as inconclusive or fail.");
+			}
+			onRun?.(r.timedOut ? null : r.exitCode, r.sec);
+			return text(`[${runStatus(r, sandbox)}]\n${r.output || "(no output)"}\n${checkSummary(checkLines(r.stdout))}`);
 		},
 	});
 }

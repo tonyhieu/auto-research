@@ -38,7 +38,7 @@ import { promoteToMemory } from "./memory.ts";
 import { noveltyVerdict, runNoveltyFanout } from "./novelty.ts";
 import { ensureDatasets, ensureSandboxImage } from "./sandbox.ts";
 import { topicDatasets, type TopicPaths } from "./topic.ts";
-import { BASE_CHECKS, focusVerdictTool, ledgerTools, litTools, makePythonTool, s2Paper, trackFetches, s2Search, searchTool, stateTool, taskTools, verifyTool } from "./tools.ts";
+import { BASE_CHECKS, focusVerdictTool, ledgerTools, litTools, makePythonTool, proofRunTool, s2Paper, sandboxBudget, trackFetches, s2Search, searchTool, stateTool, taskTools, verifyTool } from "./tools.ts";
 import { UsageAuthError, type UsageProbe } from "./usage.ts";
 
 /** Re-plan after this many subagent completions, even if open tasks remain. */
@@ -141,7 +141,9 @@ export async function runController(o: ControllerOptions): Promise<{ agentsRun: 
 	}
 	/** A fresh python_run per agent, so each agent gets its own sandbox time budget. */
 	const sandboxLimits = focus ? { maxSec: FOCUS_PYTHON_SEC, budgetSec: FOCUS_SANDBOX_BUDGET_SEC } : { maxSec: 300, budgetSec: SANDBOX_BUDGET_SEC };
-	const compute = (onRun?: (sec: number) => void) => (sandboxError ? [] : [makePythonTool({ ...sandboxLimits, onRun, datasets })]);
+	const sandbox = () => (sandboxError ? undefined : sandboxBudget({ budgetSec: sandboxLimits.budgetSec, datasets }));
+	/** python_run on `sb`, the agent's budget shared with ledger_add's check script and proof_run. */
+	const compute = (onRun?: (sec: number) => void, sb = sandbox()) => (sb ? [makePythonTool({ maxSec: sandboxLimits.maxSec, onRun, sandbox: sb })] : []);
 	const sandboxLine = (sec: number) => (sec ? `; sandbox ${Math.round(sec)}s` : "");
 	const stateFile = focus?.state ?? topic.orchestratorState;
 	const verdictTool = focus && focusVerdictTool(topic, focus, undefined, datasets);
@@ -250,13 +252,15 @@ export async function runController(o: ControllerOptions): Promise<{ agentsRun: 
 
 	const research = async (task: Task, name: string): Promise<AgentResult> => {
 		let sandboxSec = 0;
+		const sb = sandbox();
+		const track = (s: number) => (sandboxSec += s);
 		const r = await runAgent({
 			...common,
 			name,
 			systemPrompt: subagentSystem(topic, !!focus, harden ? hardenArtifactNote(focus.key) : ""),
 			prompt: subagentPrompt(task),
 			builtinTools: ["read", "write", "ls"],
-			tools: [s2Search, s2Paper, ...lit(), ...Object.values(ledgerTools(topic, name, task.id)), ...compute((s) => (sandboxSec += s))],
+			tools: [s2Search, s2Paper, ...lit(), ...Object.values(ledgerTools(topic, name, task.id, sb && { sandbox: sb, onRun: track })), ...compute(track, sb)],
 		});
 		finish(task, name, r, sandboxLine(sandboxSec));
 		const queued = enqueueVerifyTasks(topic, focus?.key);
@@ -293,10 +297,14 @@ export async function runController(o: ControllerOptions): Promise<{ agentsRun: 
 		let sandboxSec = 0;
 		/** Sources the verifier opened; a citation verdict needs at least one of the finding's. */
 		const fetched = new Set<string>();
+		const sb = sandbox();
 		const py = compute((s) => {
 			runs++;
 			sandboxSec += s;
-		});
+		}, sb);
+		/** Exit codes of proof_run calls; a proof verdict needs one, and a pass needs a 0. */
+		const proofRuns: (number | null)[] = [];
+		const proofRun = derivation && sb ? [proofRunTool(topic, finding.id, sb, (code, s) => (proofRuns.push(code), (sandboxSec += s)))] : [];
 		const r = await runAgent({
 			...common,
 			name,
@@ -310,8 +318,9 @@ export async function runController(o: ControllerOptions): Promise<{ agentsRun: 
 				trackFetches(s2Paper, fetched),
 				lt.list,
 				trackFetches(lt.get, fetched),
-				verifyTool(topic, finding.id, name, () => searches, checks, () => runs, () => fetched, py.length > 0 && reproducible(finding)),
+				verifyTool(topic, finding.id, name, () => searches, checks, () => runs, () => fetched, py.length > 0 && reproducible(finding), proofRun.length ? () => proofRuns : undefined),
 				...py,
+				...proofRun,
 			],
 		});
 		const verdicts = readVerifications(topic.verifications).filter((v) => v.findingId === finding.id).slice(prior.length);

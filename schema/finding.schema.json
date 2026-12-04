@@ -143,7 +143,7 @@
                 }
               ],
               "default": null,
-              "description": "Optional. Python check script.",
+              "description": "Required for new derivations (ledger_add rejects one without it; older ones may lack it). Python script run in the sandbox: one CHECK line per check, non-zero exit on failure.",
               "title": "Check"
             }
           },
