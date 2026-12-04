@@ -38,6 +38,9 @@ export function insightSlug(topic: TopicPaths, f: Finding): string {
 export function insightEntry(topic: TopicPaths, f: Finding, vs: Verification[]): Entry {
 	const checks = vs.map((v) => `- **${v.check}: ${v.verdict}** (${v.by}, ${v.ts.slice(0, 10)}): ${v.rationale}`).join("\n");
 	const experiment = f.experiment ? `\n\n## Experiment\n### Setup\n${f.experiment.setup}\n\n### Results\n${f.experiment.results}` : "";
+	const proof = f.proof
+		? `\n\n## Assumptions\n${f.proof.assumptions.map((a) => `- **${a.id}** (${a.type}): ${a.statement}`).join("\n")}\n\n## Proof\n${f.proof.steps}`
+		: "";
 	return {
 		slug: insightSlug(topic, f),
 		title: `Insight (${topic.title}): ${f.title ?? clip(f.claim, 90)}`,
@@ -48,7 +51,7 @@ export function insightEntry(topic: TopicPaths, f: Finding, vs: Verification[]):
 Verified and novel finding \`${f.id}\` from the auto-research topic "${topic.title}" (by ${f.author}, ${f.ts.slice(0, 10)}).
 
 ## Evidence
-${f.evidence}${experiment}
+${f.evidence}${experiment}${proof}
 
 ## Sources
 ${f.sources.map((s) => `- ${s}`).join("\n")}

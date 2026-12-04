@@ -21,13 +21,27 @@ class Experiment(Record):
     results: str = Field(min_length=20, max_length=2500, description="Markdown. Numbers, preferably a table; state n/seeds and spread.")
 
 
+class Assumption(Record):
+    id: str = Field(pattern=r"^A[0-9]{1,2}$")
+    type: Literal["model", "regime", "adversary", "neighbor", "approximation"]
+    statement: str = Field(min_length=10, max_length=400, pattern=OneLine)
+
+
+class Proof(Record):
+    assumptions: list[Assumption] = Field(min_length=1, max_length=12, description="The full list of assumptions the result needs, not a summary.")
+    steps: str = Field(min_length=40, max_length=6000, description="Markdown numbered list; each step ends with its justification.")
+    check: str | None = Field(None, max_length=12000, description="Optional. Python check script.")
+
+
 class FindingInput(Record):  # ledger_add parameters
-    kind: Literal["literature", "gap", "insight"]
+    kind: Literal["literature", "gap", "insight", "derivation"]
     title: str = Field(min_length=8, max_length=100, pattern=OneLine, description="Short headline shown in lists.")
     claim: str = Field(min_length=20, max_length=1000, pattern=OneLine, description="One atomic, checkable claim.")
     evidence: str = Field(min_length=40, max_length=4000, description="Markdown. Why the sources support the claim.")
     experiment: Experiment | None = Field(None, description="Optional. Setup and results of a computation the finding rests on.")
     sources: list[SourceId] = Field(min_length=1, max_length=40)
+    # Required iff kind is derivation; JSON Schema cannot say so, so the harness checks it (src/schema.ts).
+    proof: Proof | None = Field(None, description="Required for derivation findings, omitted otherwise. Assumptions and proof steps.")
 
 
 class Finding(FindingInput):  # one ledger.jsonl line
@@ -46,7 +60,7 @@ class FocusOutcome(Record):
 
 
 class VerdictInput(Record):  # verify_record parameters
-    check: Literal["citation", "adversarial", "novelty", "reproduce"]
+    check: Literal["citation", "adversarial", "novelty", "reproduce", "proof"]
     verdict: Literal["pass", "fail", "inconclusive"]
     rationale: str = Field(min_length=40, max_length=2000, description="Markdown. Quotes, counterexamples, computation results, queries run.")
     sources: list[SourceId] = Field(default_factory=list, max_length=40)

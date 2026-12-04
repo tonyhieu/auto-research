@@ -27,6 +27,10 @@ def test_buckets():
         "f-00000008": "main",
         "f-00000009": "pending",
         "f-0000000a": "refuted",
+        "f-0000000b": "main",
+        "f-0000000c": "pending",
+        "f-0000000d": "refuted",
+        "f-0000000e": "pending",
     }
 
 
@@ -36,6 +40,9 @@ def test_checks_and_superseded():
     assert checks(by_id["f-00000007"], latest.get("f-00000007")) == {"citation": "pass", "adversarial": "pass", "reproduce": None, "novelty": None}
     assert "reproduce" not in checks(by_id["f-00000005"], latest.get("f-00000005")), "gaps have no reproduce chip"
     assert checks(by_id["f-00000001"], None) == {"citation": None, "adversarial": None, "reproduce": None, "novelty": None}
+    assert checks(by_id["f-0000000e"], latest.get("f-0000000e")) == {"citation": "pass", "adversarial": "pass", "proof": "inconclusive", "novelty": None}, (
+        "derivations get a proof chip, not reproduce"
+    )
     adv7 = [v for v in VERIFICATIONS if v.findingId == "f-00000007" and v.check == "adversarial"]
     assert [superseded(v, latest) for v in adv7] == [False, True], "the later-ts pass wins over the later-written fail"
 

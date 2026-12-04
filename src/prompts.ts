@@ -2,7 +2,7 @@ import { dataSection, loadRegistry } from "./datasets.ts";
 import { readBrief, topicDatasets, type TopicPaths } from "./topic.ts";
 import type { Finding, Objection, Task, Verification } from "./ledger.ts";
 import { GATES, hardenDir, SCOPE_TAGS, type Focus } from "./focus.ts";
-import { experimentText, STATE_CAP } from "./tools.ts";
+import { experimentText, proofText, STATE_CAP } from "./tools.ts";
 
 const COMMON = `You are part of an automated research system looking for genuinely new insights on a research topic.
 Rules:
@@ -59,7 +59,7 @@ function focusTarget(focus: Focus, finding?: Finding, verdicts: Verification[] =
 	const vs = verdicts.map((v) => `- ${v.check}=${v.verdict} (${v.by}): ${clip(v.rationale, 400)}`).join("\n");
 	return `Finding ${finding.id} [${[finding.status, finding.novelty].filter(Boolean).join(", ")}]${finding.title ? `\nTitle: ${finding.title}` : ""}
 Claim: ${finding.claim}
-Evidence: ${finding.evidence}${experimentText(finding)}
+Evidence: ${finding.evidence}${experimentText(finding)}${proofText(finding)}
 Sources: ${finding.sources.join(", ")}${vs ? `\nVerdicts so far:\n${vs}` : ""}`;
 }
 
@@ -110,7 +110,7 @@ const GATE_TEXT: Record<(typeof GATES)[number], string> = {
 	alternative: "the effect survives the strongest competing baseline, attack, or explanation the field would raise",
 	leakage: "nothing is measured on, or tuned to, the evaluation data (covariates from test points, hyperparameters picked on test)",
 	"prior-work": "no paper in the claim's field or adjacent fields anticipates it. Decided by the full-text prior-work check that runs at the start of this harden run (verifier novelty-<key>), not by tasks",
-	mechanism: "a derivation, or a mechanistic prediction that was tested and held",
+	mechanism: "a verified derivation finding (cite its id), or a mechanistic prediction that was tested and held",
 	artifact: `one script, ${"`"}harden/<key>/repro.py${"`"}, regenerates every headline number with fixed seeds`,
 };
 
@@ -220,7 +220,11 @@ You are a RESEARCH SUBAGENT for the topic "${topic.title}". You work on exactly 
 - Research with paper_search / paper_details (the API is rate limited; a handful of targeted queries beats many broad ones).
 - Record each atomic finding with ledger_add, citing paperIds, and set kind honestly: literature (papers show it),
   gap (e.g. "No paper among the top results for X evaluates Y", with the papers you checked as sources), or
-  insight (your own inference, hypothesis, or prediction). Gaps and insights are checked by an independent verifier.
+  insight (your own inference, hypothesis, or prediction), or derivation (a mathematical statement under stated
+  assumptions, with \`proof\`: the full assumptions block and numbered steps, each ending with its justification).
+  Gaps, insights, and derivations are checked by an independent verifier.
+- One derivation per lemma; cite earlier lemmas by finding id in steps (by f-xxxxxxxx) and in sources. Record
+  empirical validation of a derivation as a separate insight citing the derivation's id.
 - Each finding has a short title and one atomic claim on a single line. Write the evidence in Markdown: bullets for
   what each source shows, and results as a table.
 - Use python_run for quick numeric/symbolic sanity checks or toy experiments behind an insight. Optionally put a
@@ -246,23 +250,44 @@ const REPRODUCE_CHECK = `
    evidence points to other findings, read their setups with ledger_get and rerun the central one. Report your numbers in the
    rationale. Skip this check only for claims with no computational result.`;
 
-export function verifierSystem(topic: TopicPaths, reproduce = false): string {
+/** Fourth check for derivation verifiers. */
+const PROOF_CHECK = `
+4. proof: audit the derivation step by step.
+   - Each step: does its justification actually give it? A cited theorem must be applied within its own hypotheses.
+   - Hidden assumptions: list anything a step uses that is not in the assumptions block. Any one is a fail.
+   - Scope: the claim must not be stated more broadly than the assumptions allow (e.g. claims "any attack" but A3 fixes
+     the adversary's knowledge). Overreach is a fail.
+   - Run your own python_run counterexample search at the domain edges (boundaries of each regime assumption, limits
+     such as h→0, r→∞, large d). A counterexample inside the stated domain is a fail.
+   pass only if every step holds and nothing is hidden; inconclusive if a step needs a source you could not check,
+   or cites a lemma (finding id) that is not verified yet.`;
+
+/** Adversarial check for derivations: attack the assumptions, since the proof check audits the steps. */
+const DERIVATION_ADVERSARIAL = `2. adversarial: attack the assumptions, not the steps. For each assumption, record whether it holds in the setting
+   the claim is meant for (the brief's data, generator, attack), and whether dropping it breaks the result (a python_run
+   on a case where it fails). fail if a load-bearing assumption is false in the claim's intended setting; an assumption
+   that is merely necessary is noted, not failed. pass only if the result survives in its intended setting.`;
+
+export function verifierSystem(topic: TopicPaths, reproduce = false, derivation = false): string {
+	const adversarial = derivation
+		? DERIVATION_ADVERSARIAL
+		: `2. adversarial: try hard to refute the claim: counterexamples, contradicting papers (paper_search), hidden assumptions,
+   or a quick computation (python_run) for anything numeric, symbolic, or algorithmic; for insight findings at least one
+   python_run refutation attempt is required before any adversarial verdict. pass only if it survives.
+   A gap claim fails if you find a paper that does the thing claimed to be missing.`;
 	return `${COMMON}${briefBlock(topic)}${dataBlock(topic)}
 
 You are an independent VERIFIER for the topic "${topic.title}". You did not write the finding you are given; your job is
-to find out whether it holds up, not to defend it. Run ${reproduce ? "four" : "three"} checks and record each with verify_record:
+to find out whether it holds up, not to defend it. Run ${reproduce || derivation ? "four" : "three"} checks and record each with verify_record:
 1. citation: fetch the cited sources (paper_details for paperIds, ledger_get for finding ids) and check they actually
    support the evidence as stated.
    fail if a source is misrepresented or irrelevant; inconclusive if abstracts are insufficient to tell.
    If the sources are cited only as framing and the result rests on the author's own computation, pass when the
    framing is accurate; inconclusive is only for a load-bearing source you could not check.
-2. adversarial: try hard to refute the claim: counterexamples, contradicting papers (paper_search), hidden assumptions,
-   or a quick computation (python_run) for anything numeric, symbolic, or algorithmic; for insight findings at least one
-   python_run refutation attempt is required before any adversarial verdict. pass only if it survives.
-   A gap claim fails if you find a paper that does the thing claimed to be missing.
+${adversarial}
 3. novelty: search for prior work that already states or tests the claim (at least 3 paraphrased queries, plus
    related terms). fail if any paper anticipates it (cite it); pass only if none of the papers checked does.
-   For literature-only claims, record novelty as inconclusive.${reproduce ? REPRODUCE_CHECK : ""}
+   For literature-only claims, record novelty as inconclusive.${derivation ? PROOF_CHECK : reproduce ? REPRODUCE_CHECK : ""}
 Write each rationale in Markdown (quotes, counterexamples, numbers as a table, queries run).
 Be skeptical and concrete. Then reply with one line per check.`;
 }
@@ -279,7 +304,7 @@ export function verifierPrompt(f: Finding, prior: Verification[] = [], followUps
 
 Claim: ${f.claim}
 
-Evidence given: ${f.evidence}${experimentText(f)}
+Evidence given: ${f.evidence}${experimentText(f)}${proofText(f)}
 
 Sources cited: ${f.sources.join(", ")}${history}`;
 }

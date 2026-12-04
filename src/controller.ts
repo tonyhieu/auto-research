@@ -280,7 +280,9 @@ export async function runController(o: ControllerOptions): Promise<{ agentsRun: 
 		const followUps = listTasks(topic.tasks).filter((t) => t.status === "done" && t.addresses?.includes(finding.id));
 		// Focus verifiers also rerun the experiment, and get no file access so the rerun is independent.
 		const rerun = !!focus && reproducible(finding);
-		const checks = rerun ? [...BASE_CHECKS, "reproduce" as const] : BASE_CHECKS;
+		// Derivations get the proof audit in every mode instead of a rerun.
+		const derivation = finding.kind === "derivation";
+		const checks = derivation ? [...BASE_CHECKS, "proof" as const] : rerun ? [...BASE_CHECKS, "reproduce" as const] : BASE_CHECKS;
 		// The note fallback covers tasks written before `retries` existed.
 		const retrying = (task.retries ?? (task.notes?.includes(NO_VERDICT_NOTE) ? 1 : 0)) > 0;
 		const retryPrompt = retrying
@@ -299,7 +301,7 @@ export async function runController(o: ControllerOptions): Promise<{ agentsRun: 
 			...common,
 			name,
 			model: VERIFIER_MODEL,
-			systemPrompt: verifierSystem(topic, rerun),
+			systemPrompt: verifierSystem(topic, rerun, derivation),
 			prompt: verifierPrompt(finding, prior, followUps) + retryPrompt,
 			builtinTools: focus ? [] : ["read", "ls"],
 			tools: [

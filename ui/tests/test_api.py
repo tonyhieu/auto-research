@@ -131,6 +131,20 @@ def test_finding_detail(client):
     assert client.get(f"/api/topics/{SLUG}/findings/f-00000000").status_code == 404
 
 
+def test_derivation_detail_shows_assumptions_and_steps(client, topics):
+    proof = {
+        "assumptions": [{"id": "A1", "type": "regime", "statement": "Bandwidth $h$ is at least 0.3."}],
+        "steps": "1. Expand the gap, algebra.\n2. Bound it below, by A1.",
+    }
+    with open(topics / SLUG / "ledger.jsonl", "a") as f:
+        f.write("\n" + jsonl({**FINDING, "id": "f-44444444", "kind": "derivation", "status": "unverified", "proof": proof}))
+    d = client.get(f"/api/topics/{SLUG}/findings/f-44444444").json()
+    assert [(a["id"], a["type"]) for a in d["proof"]["assumptions"]] == [("A1", "regime")]
+    assert "<ol>" in d["proof"]["steps"]["html"]
+    assert d["checks"] == {"citation": None, "adversarial": None, "proof": None, "novelty": None}
+    assert client.get(f"/api/topics/{SLUG}/findings/f-89abcdef").json()["proof"] is None
+
+
 def test_docs(client):
     docs = client.get(f"/api/topics/{SLUG}/docs").json()
     assert [(d["group"], d["name"]) for d in docs] == [

@@ -130,6 +130,98 @@
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       ],
       "status": "refuted"
+    },
+    {
+      "id": "f-0000000b",
+      "ts": "2026-11-01T00:00:11.000Z",
+      "author": "sub-1",
+      "kind": "derivation",
+      "title": "Fixture finding 11",
+      "claim": "Fixture claim number 11 for derivation drift tests.",
+      "evidence": "Evidence long enough to pass the schema minimum length.",
+      "sources": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "proof": {
+        "assumptions": [
+          {
+            "id": "A1",
+            "type": "regime",
+            "statement": "n >= 100 and h/d_NN >= 0.3."
+          }
+        ],
+        "steps": "1. The gap is nonnegative on the regime box, by A1.\n2. Hence the bound holds, by step 1."
+      },
+      "status": "unverified"
+    },
+    {
+      "id": "f-0000000c",
+      "ts": "2026-11-01T00:00:12.000Z",
+      "author": "sub-1",
+      "kind": "derivation",
+      "title": "Fixture finding 12",
+      "claim": "Fixture claim number 12 for derivation drift tests.",
+      "evidence": "Evidence long enough to pass the schema minimum length.",
+      "sources": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "proof": {
+        "assumptions": [
+          {
+            "id": "A1",
+            "type": "regime",
+            "statement": "n >= 100 and h/d_NN >= 0.3."
+          }
+        ],
+        "steps": "1. The gap is nonnegative on the regime box, by A1.\n2. Hence the bound holds, by step 1."
+      },
+      "status": "unverified"
+    },
+    {
+      "id": "f-0000000d",
+      "ts": "2026-11-01T00:00:13.000Z",
+      "author": "sub-1",
+      "kind": "derivation",
+      "title": "Fixture finding 13",
+      "claim": "Fixture claim number 13 for derivation drift tests.",
+      "evidence": "Evidence long enough to pass the schema minimum length.",
+      "sources": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "proof": {
+        "assumptions": [
+          {
+            "id": "A1",
+            "type": "regime",
+            "statement": "n >= 100 and h/d_NN >= 0.3."
+          }
+        ],
+        "steps": "1. The gap is nonnegative on the regime box, by A1.\n2. Hence the bound holds, by step 1."
+      },
+      "status": "unverified"
+    },
+    {
+      "id": "f-0000000e",
+      "ts": "2026-11-01T00:00:14.000Z",
+      "author": "sub-1",
+      "kind": "derivation",
+      "title": "Fixture finding 14",
+      "claim": "Fixture claim number 14 for derivation drift tests.",
+      "evidence": "Evidence long enough to pass the schema minimum length.",
+      "sources": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "proof": {
+        "assumptions": [
+          {
+            "id": "A1",
+            "type": "regime",
+            "statement": "n >= 100 and h/d_NN >= 0.3."
+          }
+        ],
+        "steps": "1. The gap is nonnegative on the regime box, by A1.\n2. Hence the bound holds, by step 1."
+      },
+      "status": "unverified"
     }
   ],
   "verifications": [
@@ -382,6 +474,136 @@
       "rationale": "Rationale long enough to pass the schema minimum length.",
       "sources": [],
       "by": "verifier-1"
+    },
+    {
+      "id": "v-0000001a",
+      "ts": "2026-11-03T00:00:11.000Z",
+      "findingId": "f-0000000b",
+      "check": "citation",
+      "verdict": "pass",
+      "rationale": "Rationale long enough to pass the schema minimum length.",
+      "sources": [],
+      "by": "verifier-1"
+    },
+    {
+      "id": "v-0000001b",
+      "ts": "2026-11-03T00:00:11.001Z",
+      "findingId": "f-0000000b",
+      "check": "adversarial",
+      "verdict": "pass",
+      "rationale": "Rationale long enough to pass the schema minimum length.",
+      "sources": [],
+      "by": "verifier-1"
+    },
+    {
+      "id": "v-0000001c",
+      "ts": "2026-11-03T00:00:11.002Z",
+      "findingId": "f-0000000b",
+      "check": "proof",
+      "verdict": "pass",
+      "rationale": "Rationale long enough to pass the schema minimum length.",
+      "sources": [],
+      "by": "verifier-1"
+    },
+    {
+      "id": "v-0000001d",
+      "ts": "2026-11-03T00:00:11.003Z",
+      "findingId": "f-0000000b",
+      "check": "novelty",
+      "verdict": "pass",
+      "rationale": "Rationale long enough to pass the schema minimum length.",
+      "sources": [],
+      "by": "verifier-1"
+    },
+    {
+      "id": "v-0000001e",
+      "ts": "2026-11-03T00:00:12.000Z",
+      "findingId": "f-0000000c",
+      "check": "citation",
+      "verdict": "pass",
+      "rationale": "Rationale long enough to pass the schema minimum length.",
+      "sources": [],
+      "by": "verifier-1"
+    },
+    {
+      "id": "v-0000001f",
+      "ts": "2026-11-03T00:00:12.001Z",
+      "findingId": "f-0000000c",
+      "check": "adversarial",
+      "verdict": "pass",
+      "rationale": "Rationale long enough to pass the schema minimum length.",
+      "sources": [],
+      "by": "verifier-1"
+    },
+    {
+      "id": "v-00000020",
+      "ts": "2026-11-03T00:00:13.000Z",
+      "findingId": "f-0000000d",
+      "check": "citation",
+      "verdict": "pass",
+      "rationale": "Rationale long enough to pass the schema minimum length.",
+      "sources": [],
+      "by": "verifier-1"
+    },
+    {
+      "id": "v-00000021",
+      "ts": "2026-11-03T00:00:13.001Z",
+      "findingId": "f-0000000d",
+      "check": "adversarial",
+      "verdict": "pass",
+      "rationale": "Rationale long enough to pass the schema minimum length.",
+      "sources": [],
+      "by": "verifier-1"
+    },
+    {
+      "id": "v-00000022",
+      "ts": "2026-11-03T00:00:13.002Z",
+      "findingId": "f-0000000d",
+      "check": "proof",
+      "verdict": "fail",
+      "rationale": "Rationale long enough to pass the schema minimum length.",
+      "sources": [],
+      "by": "verifier-1"
+    },
+    {
+      "id": "v-00000023",
+      "ts": "2026-11-03T00:00:14.000Z",
+      "findingId": "f-0000000e",
+      "check": "citation",
+      "verdict": "pass",
+      "rationale": "Rationale long enough to pass the schema minimum length.",
+      "sources": [],
+      "by": "verifier-1"
+    },
+    {
+      "id": "v-00000024",
+      "ts": "2026-11-03T00:00:14.001Z",
+      "findingId": "f-0000000e",
+      "check": "adversarial",
+      "verdict": "pass",
+      "rationale": "Rationale long enough to pass the schema minimum length.",
+      "sources": [],
+      "by": "verifier-1"
+    },
+    {
+      "id": "v-00000025",
+      "ts": "2026-11-03T00:00:14.002Z",
+      "findingId": "f-0000000e",
+      "check": "proof",
+      "verdict": "inconclusive",
+      "rationale": "Rationale long enough to pass the schema minimum length.",
+      "sources": [],
+      "by": "verifier-1"
+    },
+    {
+      "id": "v-00000026",
+      "ts": "2026-11-03T00:00:14.003Z",
+      "findingId": "f-0000000e",
+      "check": "reproduce",
+      "verdict": "pass",
+      "rationale": "Rationale long enough to pass the schema minimum length.",
+      "sources": [],
+      "by": "verifier-1"
     }
   ],
   "expected": {
@@ -423,6 +645,22 @@
     },
     "f-0000000a": {
       "status": "refuted",
+      "novelty": null
+    },
+    "f-0000000b": {
+      "status": "verified",
+      "novelty": "novel"
+    },
+    "f-0000000c": {
+      "status": "unverified",
+      "novelty": null
+    },
+    "f-0000000d": {
+      "status": "refuted",
+      "novelty": null
+    },
+    "f-0000000e": {
+      "status": "unverified",
       "novelty": null
     }
   }

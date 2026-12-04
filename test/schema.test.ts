@@ -68,10 +68,31 @@ test("verify_record parameters are the exported VerdictInput schema with checks 
 	const schema = exported("verdict-input");
 	assert.deepEqual(params(), { ...schema, properties: { ...schema.properties, check: { ...schema.properties.check, enum: BASE_CHECKS } } });
 	assert.deepEqual(params([...BASE_CHECKS, "reproduce"]).properties.check.enum, ["citation", "adversarial", "novelty", "reproduce"]);
-	assert.deepEqual(schema.properties.check.enum, ["citation", "adversarial", "novelty", "reproduce"], "the exported schema is not mutated");
+	assert.deepEqual(schema.properties.check.enum, ["citation", "adversarial", "novelty", "reproduce", "proof"], "the exported schema is not mutated");
 	// sources may be omitted, as in the schema.
 	await verifyTool(t, f.id, "ver", () => 0).execute("id", { check: "adversarial", verdict: "pass", rationale: why("held") } as never, undefined, undefined, {} as never);
 	assert.deepEqual(readVerifications(t.verifications)[0].sources, []);
+});
+
+const PROOF = {
+	assumptions: [{ id: "A1", type: "regime" as const, statement: "n >= 100 and h/d_NN >= 0.3." }],
+	steps: "1. The gap is nonnegative on the regime box, by A1.\n2. Hence the bound, by step 1.",
+};
+
+test("proof is required iff the finding is a derivation, for appendFinding and ledger_add", async () => {
+	const t = topic("spf");
+	assert.throws(() => appendFinding(t.ledger, { ...finding, kind: "derivation" }), /invalid finding: \/proof is required/);
+	assert.throws(() => appendFinding(t.ledger, { ...finding, proof: PROOF }), /invalid finding: \/proof is only for derivations/);
+	assert.throws(() => appendFinding(t.ledger, { ...finding, kind: "derivation", proof: { ...PROOF, assumptions: [] } }), /invalid finding: \/proof\/assumptions/);
+	assert.throws(() => appendFinding(t.ledger, { ...finding, kind: "derivation", proof: { ...PROOF, assumptions: [{ ...PROOF.assumptions[0], id: "H1" }] } }), /invalid finding: \/proof\/assumptions\/0\/id/);
+	assert.equal(readFindings(t.ledger).length, 0);
+	const { add } = ledgerTools(t, "sub-1");
+	const call = (p: object) => add.execute("id", { kind: "insight", title: "A derived bound", claim: "The gap is nonnegative for n at least 100.", evidence: VALID.evidence, sources: [PAPER], ...p } as never, undefined, undefined, {} as never);
+	await assert.rejects(() => call({ kind: "derivation", proof: null }), /proof is required/);
+	await call({ proof: null });
+	await call({ kind: "derivation", proof: PROOF });
+	const [ins, der] = readFindings(t.ledger);
+	assert.deepEqual(["proof" in ins, der.proof], [false, PROOF]);
 });
 
 test("focus_verdict needs titles and links the narrowed finding in the verdict's focus field", async () => {
@@ -111,6 +132,8 @@ test("verifier and focus prompts show the title and experiment", () => {
 	const t = topic("sp");
 	const f = appendFinding(t.ledger, { ...finding, title: "Short headline", experiment: { setup: "SETUP: three seeds, n=100, logistic regression.", results: "RESULTS table: acc 0.91 +- 0.02" } });
 	assert.match(verifierPrompt(f), /Title: Short headline[\s\S]*Experiment setup: SETUP[\s\S]*Experiment results: RESULTS table/);
+	const d = appendFinding(t.ledger, { ...finding, kind: "derivation", proof: PROOF });
+	assert.match(verifierPrompt(d), /Assumptions:\n- A1 \(regime\): n >= 100[\s\S]*Proof steps:\n1\. The gap/);
 	const focus = resolveFocus(t, f.id);
 	assert.match(focusOrchestratorSystem(t, focus, f), /Title: Short headline\nClaim: [\s\S]*Experiment setup: SETUP[\s\S]*Experiment results: RESULTS table/);
 });

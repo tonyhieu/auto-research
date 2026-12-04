@@ -1,12 +1,12 @@
 import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { assertFinding, assertVerification, type Experiment } from "./schema.ts";
+import { assertFinding, assertVerification, type Experiment, type Proof } from "./schema.ts";
 
 export type FindingStatus = "unverified" | "verified" | "refuted";
 
-/** literature = what papers show; gap = absence claim; insight = own inference/hypothesis. */
-export type FindingKind = "literature" | "gap" | "insight";
+/** literature = what papers show; gap = absence claim; insight = own inference/hypothesis; derivation = math claim under stated assumptions. */
+export type FindingKind = "literature" | "gap" | "insight" | "derivation";
 
 export interface Finding {
 	id: string;
@@ -21,6 +21,8 @@ export interface Finding {
 	evidence: string;
 	/** Setup and results of a computation the finding rests on (Markdown). */
 	experiment?: Experiment;
+	/** Assumptions and proof steps; present iff kind is derivation. */
+	proof?: Proof;
 	/** Semantic Scholar paperIds (or other stable ids) backing the claim. */
 	sources: string[];
 	/** As written; the effective status comes from verifications (see loadFindings). */
@@ -31,8 +33,8 @@ export interface Finding {
 	role?: "focus-target";
 }
 
-/** reproduce: an independent rerun from the written setup (focus mode only). */
-export type VerificationCheck = "citation" | "adversarial" | "novelty" | "reproduce";
+/** reproduce: an independent rerun from the written setup (focus mode only). proof: a step-by-step audit of a derivation. */
+export type VerificationCheck = "citation" | "adversarial" | "novelty" | "reproduce" | "proof";
 export type Verdict = "pass" | "fail" | "inconclusive";
 
 export interface Verification {
@@ -49,8 +51,8 @@ export interface Verification {
 	focus?: { key: string; outcome: "holds" | "holds_with_limits" | "fails"; narrowedFindingId?: string };
 }
 
-/** Only insights (and legacy unkinded entries) can rest on a computation, so only they get a reproduce check. */
-export const reproducible = (f: Finding) => f.kind !== "gap" && f.kind !== "literature";
+/** Only insights (and legacy unkinded entries) get a reproduce check: gaps and literature have nothing to rerun, and derivations get proof instead. */
+export const reproducible = (f: Finding) => f.kind !== "gap" && f.kind !== "literature" && f.kind !== "derivation";
 
 /**
  * Gaps and insights are candidate new results; legacy unkinded entries are treated the same.
@@ -137,6 +139,7 @@ export function readVerifications(path: string): Verification[] {
  * Effective status from the latest verdict per check: a failed citation or adversarial check
  * refutes; both passing verifies. Novelty is reported separately (a known result is not false).
  * A reproduce verdict, when recorded, must also pass to verify; a failed one refutes.
+ * A derivation also needs a proof pass to verify; a failed proof refutes.
  */
 export function applyVerifications(findings: Finding[], vs: Verification[]): Finding[] {
 	const latest = new Map<string, Map<VerificationCheck, Verdict>>();
@@ -148,10 +151,14 @@ export function applyVerifications(findings: Finding[], vs: Verification[]): Fin
 		const m = latest.get(f.id);
 		if (!m) return f;
 		const rep = reproducible(f) ? m.get("reproduce") : undefined;
+		const proof = f.kind === "derivation" ? m.get("proof") : undefined;
 		const status: FindingStatus =
-			m.get("citation") === "fail" || m.get("adversarial") === "fail" || rep === "fail"
+			m.get("citation") === "fail" || m.get("adversarial") === "fail" || rep === "fail" || proof === "fail"
 				? "refuted"
-				: m.get("citation") === "pass" && m.get("adversarial") === "pass" && (rep === undefined || rep === "pass")
+				: m.get("citation") === "pass" &&
+					  m.get("adversarial") === "pass" &&
+					  (rep === undefined || rep === "pass") &&
+					  (f.kind !== "derivation" || proof === "pass")
 					? "verified"
 					: f.status;
 		const n = m.get("novelty");

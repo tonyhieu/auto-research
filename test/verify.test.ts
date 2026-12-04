@@ -96,6 +96,34 @@ test("reproduce: absent is neutral, must pass when recorded, and a failed rerun 
 	assert.equal(gap.status, "verified");
 });
 
+test("derivation: citation, adversarial, and proof must all pass; any failing refutes; reproduce is ignored", () => {
+	const D = { ...F, kind: "derivation" as const };
+	const st = (...vs: Verification[]) => applyVerifications([D], vs)[0].status;
+	const base = [v("citation", "pass", "1"), v("adversarial", "pass", "2")];
+	assert.equal(st(...base), "unverified", "no proof verdict yet");
+	assert.equal(st(...base, v("proof", "inconclusive", "3")), "unverified");
+	assert.equal(st(...base, v("proof", "pass", "3")), "verified");
+	assert.equal(st(...base, v("proof", "fail", "3")), "refuted");
+	assert.equal(st(v("citation", "pass", "1"), v("adversarial", "fail", "2"), v("proof", "pass", "3")), "refuted");
+	assert.equal(st(...base, v("proof", "pass", "3"), v("reproduce", "fail", "4")), "verified", "derivations are not reproducible");
+	assert.equal(derive(...base, v("proof", "fail", "3")).status, "verified", "a stray proof verdict on an insight is ignored");
+});
+
+test("verify_record: a proof verdict needs the verifier's own python_run", async () => {
+	const t = ensureTopic("vpf", mkdtempSync(join(tmpdir(), "ar-")));
+	const proof = { assumptions: [{ id: "A1", type: "regime" as const, statement: "n >= 100 and h >= 0.3." }], steps: "1. The gap is nonnegative on the box, by A1.\n2. Done, by step 1." };
+	const f = appendFinding(t.ledger, { ...VALID, author: "a", kind: "derivation", claim: "The gap is nonnegative for n >= 100.", proof, status: "unverified" });
+	let runs = 0;
+	const tool = verifyTool(t, f.id, "ver-1", () => 0, [...BASE_CHECKS, "proof"], () => runs);
+	const call = (p: object) => tool.execute("id", p as never, undefined, undefined, {} as never);
+	await assert.rejects(() => call({ check: "proof", verdict: "pass", rationale: why("steps look right"), sources: [] }), /own python_run/);
+	await assert.rejects(() => call({ check: "proof", verdict: "inconclusive", rationale: why("lemma unverified"), sources: [] }), /own python_run/);
+	assert.equal(readVerifications(t.verifications).length, 0);
+	runs = 1;
+	await call({ check: "proof", verdict: "pass", rationale: why("searched the box edges"), sources: [] });
+	assert.equal(readVerifications(t.verifications)[0].check, "proof");
+});
+
 test("focus: same target reuses its key and state; verify tasks scoped to the focus run's findings", () => {
 	const t = ensureTopic("fx", mkdtempSync(join(tmpdir(), "ar-")));
 	const a = resolveFocus(t, "hypothesis A");
@@ -188,23 +216,26 @@ test("focus_verdict: a refuted free-text target is not queued for breadth verifi
 	assert.equal(listTasks(t.tasks).find((x) => x.findingId === ht?.id)?.type, "verify");
 });
 
-test("focus_verdict: a narrowed gap stays a gap", async () => {
-	const t = ensureTopic("fg", mkdtempSync(join(tmpdir(), "ar-")));
-	const base = { ...VALID, author: "a", status: "unverified" as const };
-	const gap = appendFinding(t.ledger, { ...base, kind: "gap", claim: "no paper does X or Y" });
-	const refuter = appendFinding(t.ledger, { ...base, kind: "literature", claim: "paper P does X is the claim under test" });
-	for (const c of ["citation", "adversarial"] as const) appendVerification(t.verifications, { findingId: refuter.id, check: c, verdict: "pass", rationale: why(""), sources: [], by: "v" });
-	const focus = resolveFocus(t, gap.id);
-	writeFileSync(focus.state, "## Verdict\nholds with limits");
-	updateTask(t.tasks, { ...createTask(t.tasks, "prior work", "d", { focus: focus.key }), status: "done" });
-	await focusVerdictTool(t, focus).execute(
-		"id",
-		{ outcome: "holds_with_limits", summary: why("X is done by P"), narrowedTitle: "Narrowed test claim", narrowedClaim: "no paper does Y is the claim under test", sources: [PAPER], refutedBy: [refuter.id] } as never,
-		undefined,
-		undefined,
-		{} as never,
-	);
-	assert.equal(loadFindings(t).find((f) => f.claim === "no paper does Y is the claim under test")?.kind, "gap");
+test("focus_verdict: a narrowed gap stays a gap; a narrowed derivation has no proof, so it is an insight", async () => {
+	const proof = { assumptions: [{ id: "A1", type: "model" as const, statement: "Points follow a local Poisson process." }], steps: "1. The gap is nonnegative on the box, by A1.\n2. Done, by step 1." };
+	for (const [kind, want] of [["gap", "gap"], ["derivation", "insight"]] as const) {
+		const t = ensureTopic(`fg-${kind}`, mkdtempSync(join(tmpdir(), "ar-")));
+		const base = { ...VALID, author: "a", status: "unverified" as const };
+		const gap = appendFinding(t.ledger, { ...base, kind, claim: "no paper does X or Y", ...(kind === "derivation" ? { proof } : {}) });
+		const refuter = appendFinding(t.ledger, { ...base, kind: "literature", claim: "paper P does X is the claim under test" });
+		for (const c of ["citation", "adversarial"] as const) appendVerification(t.verifications, { findingId: refuter.id, check: c, verdict: "pass", rationale: why(""), sources: [], by: "v" });
+		const focus = resolveFocus(t, gap.id);
+		writeFileSync(focus.state, "## Verdict\nholds with limits");
+		updateTask(t.tasks, { ...createTask(t.tasks, "prior work", "d", { focus: focus.key }), status: "done" });
+		await focusVerdictTool(t, focus).execute(
+			"id",
+			{ outcome: "holds_with_limits", summary: why("X is done by P"), narrowedTitle: "Narrowed test claim", narrowedClaim: "no paper does Y is the claim under test", sources: [PAPER], refutedBy: [refuter.id] } as never,
+			undefined,
+			undefined,
+			{} as never,
+		);
+		assert.equal(loadFindings(t).find((f) => f.claim === "no paper does Y is the claim under test")?.kind, want, kind);
+	}
 });
 
 test("scope: untested items need an allowed reason tag", () => {
