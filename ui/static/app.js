@@ -5,7 +5,7 @@
 const $ = (id) => document.getElementById(id);
 const BUCKETS = [["refuted", "Refuted"], ["known", "Not novel"], ["pending", "Novelty pending"]];
 const DOC_GROUPS = [["reports", "Reports"], ["state", "Focus states"], ["notes", "Notes"], ["brief", "Brief"]];
-const CHIP = { citation: "cit", adversarial: "adv", reproduce: "rep", novelty: "nov" };
+const CHIP = { citation: "cit", adversarial: "adv", reproduce: "rep", proof: "prf", novelty: "nov" };
 
 const state = {
   topics: [],
@@ -467,6 +467,11 @@ function findingHtml(d) {
       }</div>`
     : "";
   const exp = d.experiment ? `<h4>Experiment setup</h4><div class="md">${d.experiment.setup.html}</div><h4>Experiment results</h4><div class="md">${d.experiment.results.html}</div>` : "";
+  const proof = d.proof
+    ? `<h4>Assumptions</h4><div class="md"><table><thead><tr><th>Id</th><th>Type</th><th>Statement</th></tr></thead><tbody>${d.proof.assumptions
+        .map((a) => `<tr><td><code>${esc(a.id)}</code></td><td>${esc(a.type)}</td><td>${a.statement.html}</td></tr>`)
+        .join("")}</tbody></table></div><h4>Proof</h4><div class="md">${d.proof.steps.html}</div>`
+    : "";
   const vfs = d.verifications
     .map(
       (v) =>
@@ -484,7 +489,7 @@ function findingHtml(d) {
     d.role ? `<span class="badge role">${esc(d.role)}</span>` : ""
   }<div class="ttl">${d.title.html}</div><div class="dm">${esc(d.kind)} &middot; ${esc(d.author)} &middot; ${minute(d.ts)}</div>${task}</header>
 <h4>Claim</h4><div class="md claim">${d.claim.html}</div>
-<h4>Evidence</h4><div class="md">${d.evidence.html}</div>${exp}
+<h4>Evidence</h4><div class="md">${d.evidence.html}</div>${exp}${proof}
 <h4>Verifications (${d.verifications.length}, newest first)</h4>${vfs || '<div class="empty">None yet</div>'}
 <h4>Papers (${d.papers.length})</h4>${papers}
 <h4>Links</h4><div class="lk">References: ${refs}</div><div class="lk">Referenced by: ${refBy}</div>

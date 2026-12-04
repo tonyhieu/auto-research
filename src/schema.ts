@@ -17,6 +17,18 @@ export interface Experiment {
 	results: string;
 }
 
+export interface Assumption {
+	id: string;
+	type: "model" | "regime" | "adversary" | "neighbor" | "approximation";
+	statement: string;
+}
+
+export interface Proof {
+	assumptions: Assumption[];
+	steps: string;
+	check?: string | null;
+}
+
 /** ledger_add parameters. */
 export interface FindingInput {
 	kind: FindingKind;
@@ -25,6 +37,7 @@ export interface FindingInput {
 	evidence: string;
 	experiment?: Experiment | null;
 	sources: string[];
+	proof?: Proof | null;
 }
 
 /** verify_record parameters. */
@@ -54,6 +67,10 @@ const checkClaim = Compile(findingFields.claim);
 
 export function assertFinding(x: unknown): asserts x is Finding {
 	checkFinding(x, "finding");
+	// JSON Schema cannot tie proof to kind, so every writer gets this check here.
+	const f = x as Finding;
+	if (f.kind === "derivation" && !f.proof) throw new Error("invalid finding: /proof is required for a derivation");
+	if (f.kind !== "derivation" && f.proof) throw new Error(`invalid finding: /proof is only for derivations, not ${f.kind ?? "unkinded"} findings`);
 }
 
 export function assertVerification(x: unknown): asserts x is Verification {

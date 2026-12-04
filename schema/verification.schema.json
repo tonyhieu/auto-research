@@ -6,7 +6,8 @@
         "citation",
         "adversarial",
         "novelty",
-        "reproduce"
+        "reproduce",
+        "proof"
       ],
       "title": "Check",
       "type": "string"

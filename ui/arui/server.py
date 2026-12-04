@@ -147,6 +147,13 @@ def finding_detail(t: Topic, fid: str) -> dict:
         "claim": t.md((fid, "claim"), f.claim),
         "evidence": t.md((fid, "evidence"), f.evidence),
         "experiment": f.experiment and {"setup": t.md((fid, "setup"), f.experiment.setup), "results": t.md((fid, "results"), f.experiment.results)},
+        "proof": f.proof
+        and {
+            "assumptions": [
+                {"id": a.id, "type": a.type, "statement": t.md((fid, f"assumption-{a.id}"), a.statement, inline=True)} for a in f.proof.assumptions
+            ],
+            "steps": t.md((fid, "steps"), f.proof.steps),
+        },
         "verifications": [
             {
                 "id": v.id,

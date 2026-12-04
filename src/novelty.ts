@@ -9,7 +9,7 @@ import type { AgentResult, AgentSpec } from "./agent.ts";
 import { hardenDir, type Focus } from "./focus.ts";
 import { appendVerification, readVerifications, type Finding } from "./ledger.ts";
 import { RATIONALE_MAX } from "./schema.ts";
-import { experimentText, litTools, NOVELTY_MIN_PAPERS, s2Paper, s2Search } from "./tools.ts";
+import { experimentText, litTools, NOVELTY_MIN_PAPERS, proofText, s2Paper, s2Search } from "./tools.ts";
 import type { TopicPaths } from "./topic.ts";
 
 const MAX_GROUPS = 8;
@@ -71,7 +71,7 @@ idea stated qualitatively without its quantitative form), related (same area, di
 
 const claimBlock = (f: Finding) => `# Claim under test (finding ${f.id})
 ${f.title ? `Title: ${f.title}\n` : ""}Claim: ${f.claim}
-Evidence: ${f.evidence}${experimentText(f)}`;
+Evidence: ${f.evidence}${experimentText(f)}${proofText(f)}`;
 
 /** Runs the fan-out and records the novelty verdict on the target; returns how many agents ran. */
 export async function runNoveltyFanout(o: FanoutOptions): Promise<number> {

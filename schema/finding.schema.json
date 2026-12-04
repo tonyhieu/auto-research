@@ -5,7 +5,8 @@
       "enum": [
         "literature",
         "gap",
-        "insight"
+        "insight",
+        "derivation"
       ],
       "title": "Kind",
       "type": "string"
@@ -76,6 +77,89 @@
       "minItems": 1,
       "title": "Sources",
       "type": "array"
+    },
+    "proof": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "assumptions": {
+              "description": "The full list of assumptions the result needs, not a summary.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "pattern": "^A[0-9]{1,2}$",
+                    "title": "Id",
+                    "type": "string"
+                  },
+                  "type": {
+                    "enum": [
+                      "model",
+                      "regime",
+                      "adversary",
+                      "neighbor",
+                      "approximation"
+                    ],
+                    "title": "Type",
+                    "type": "string"
+                  },
+                  "statement": {
+                    "maxLength": 400,
+                    "minLength": 10,
+                    "pattern": "^[^\\n]+$",
+                    "title": "Statement",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type",
+                  "statement"
+                ],
+                "title": "Assumption",
+                "type": "object"
+              },
+              "maxItems": 12,
+              "minItems": 1,
+              "title": "Assumptions",
+              "type": "array"
+            },
+            "steps": {
+              "description": "Markdown numbered list; each step ends with its justification.",
+              "maxLength": 6000,
+              "minLength": 40,
+              "title": "Steps",
+              "type": "string"
+            },
+            "check": {
+              "anyOf": [
+                {
+                  "maxLength": 12000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional. Python check script.",
+              "title": "Check"
+            }
+          },
+          "required": [
+            "assumptions",
+            "steps"
+          ],
+          "title": "Proof",
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Required for derivation findings, omitted otherwise. Assumptions and proof steps."
     },
     "id": {
       "pattern": "^f-[0-9a-f]{8}$",

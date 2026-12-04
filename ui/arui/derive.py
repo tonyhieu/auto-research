@@ -6,7 +6,7 @@ from typing import Literal, NamedTuple
 
 from arui.models import Finding, Verification
 
-Check = Literal["citation", "adversarial", "novelty", "reproduce"]
+Check = Literal["citation", "adversarial", "novelty", "reproduce", "proof"]
 Bucket = Literal["main", "refuted", "known", "pending"]
 
 
@@ -16,8 +16,8 @@ class Effective(NamedTuple):
 
 
 def reproducible(f: Finding) -> bool:
-    """Only insights can rest on a computation, so only they get a reproduce check."""
-    return f.kind not in ("gap", "literature")
+    """Only insights get a reproduce check: gaps and literature have nothing to rerun, and derivations get proof instead."""
+    return f.kind not in ("gap", "literature", "derivation")
 
 
 def latest_verdicts(vs: list[Verification]) -> dict[str, dict[str, Verification]]:
@@ -29,14 +29,16 @@ def latest_verdicts(vs: list[Verification]) -> dict[str, dict[str, Verification]
 
 
 def effective(f: Finding, latest: dict[str, Verification] | None) -> Effective:
-    """A failed citation, adversarial, or reproduce check refutes; citation and adversarial passing (and reproduce, if recorded) verifies."""
+    """A failed citation, adversarial, reproduce, or proof check refutes; citation and adversarial passing (and reproduce, if recorded; proof, for derivations) verifies."""
     if not latest:
         return Effective(f.status, None)
     m = {c: v.verdict for c, v in latest.items()}
     rep = m.get("reproduce") if reproducible(f) else None
-    if m.get("citation") == "fail" or m.get("adversarial") == "fail" or rep == "fail":
+    derivation = f.kind == "derivation"
+    proof = m.get("proof") if derivation else None
+    if m.get("citation") == "fail" or m.get("adversarial") == "fail" or rep == "fail" or proof == "fail":
         status = "refuted"
-    elif m.get("citation") == "pass" and m.get("adversarial") == "pass" and rep in (None, "pass"):
+    elif m.get("citation") == "pass" and m.get("adversarial") == "pass" and rep in (None, "pass") and (not derivation or proof == "pass"):
         status = "verified"
     else:
         status = f.status
@@ -77,8 +79,9 @@ def bucket(e: Effective) -> Bucket:
 
 
 def checks(f: Finding, latest: dict[str, Verification] | None) -> dict[str, str | None]:
-    """Latest verdict per check chip; reproduce only for reproducible findings."""
-    names: list[Check] = ["citation", "adversarial", "reproduce", "novelty"] if reproducible(f) else ["citation", "adversarial", "novelty"]
+    """Latest verdict per check chip; reproduce only for reproducible findings, proof only for derivations."""
+    extra: list[Check] = ["reproduce"] if reproducible(f) else ["proof"] if f.kind == "derivation" else []
+    names: list[Check] = ["citation", "adversarial", *extra, "novelty"]
     return {c: latest[c].verdict if latest and c in latest else None for c in names}
 
 

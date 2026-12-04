@@ -40,6 +40,12 @@ const tag = (f: Finding) => `[${[f.status, f.novelty, f.kind].filter(Boolean).jo
 export const experimentText = (f: Pick<Finding, "experiment">) =>
 	f.experiment ? `\nExperiment setup: ${f.experiment.setup}\nExperiment results: ${f.experiment.results}` : "";
 
+/** Assumptions and proof steps for full-finding views; empty unless the finding is a derivation. */
+export const proofText = (f: Pick<Finding, "proof">) =>
+	f.proof
+		? `\nAssumptions:\n${f.proof.assumptions.map((a) => `- ${a.id} (${a.type}): ${a.statement}`).join("\n")}\nProof steps:\n${f.proof.steps}`
+		: "";
+
 /** paper_search; `onSearch` lets a caller count calls (verifiers must actually search before a novelty verdict). */
 export function searchTool(onSearch?: () => void) {
 	return defineTool({
@@ -117,10 +123,10 @@ export function ledgerTools(topic: TopicPaths, author: string, taskId?: string) 
 		name: "ledger_add",
 		label: "Add finding",
 		description:
-			"Record one atomic finding in the shared research ledger. Every claim must cite sources (paperIds or finding ids) you actually retrieved. Gaps and insights are independently verified later (citations, refutation attempt, novelty search). kind: literature = what the cited papers show; gap = an absence claim (no paper among those checked does X); insight = your own inference, hypothesis, or prediction.",
+			"Record one atomic finding in the shared research ledger. Every claim must cite sources (paperIds or finding ids) you actually retrieved. Gaps and insights are independently verified later (citations, refutation attempt, novelty search). kind: literature = what the cited papers show; gap = an absence claim (no paper among those checked does X); insight = your own inference, hypothesis, or prediction; derivation = a mathematical statement (identity, inequality, bound, closed form) under stated assumptions, with `proof` (the full assumptions block and numbered steps, each ending with its justification: by A<k>, by I<k>, by <sourceId> <theorem/eq>, by step <k>, or algebra). Only derivations take `proof`. One derivation per lemma, citing earlier lemmas by finding id in steps (by f-xxxxxxxx) and in sources; record empirical validation as a separate insight citing the derivation's id.",
 		parameters: findingInputParams,
 		async execute(_id, p) {
-			const f = appendFinding(topic.ledger, { author, taskId, ...p, experiment: p.experiment ?? undefined, status: "unverified" });
+			const f = appendFinding(topic.ledger, { author, taskId, ...p, experiment: p.experiment ?? undefined, proof: p.proof ?? undefined, status: "unverified" });
 			return text(`Recorded ${f.id}.`);
 		},
 	});
@@ -160,7 +166,7 @@ export function ledgerTools(topic: TopicPaths, author: string, taskId?: string) 
 			const missing = p.ids.filter((id) => !fs.some((f) => f.id === id));
 			const body = fs.map(
 				(f) =>
-					`${f.id} ${tag(f)} by ${f.author}${f.taskId ? ` for ${f.taskId}` : ""} at ${f.ts}${f.title ? `\nTitle: ${f.title}` : ""}\nClaim: ${f.claim}\nEvidence: ${f.evidence}${experimentText(f)}\nSources: ${f.sources.join(", ")}` +
+					`${f.id} ${tag(f)} by ${f.author}${f.taskId ? ` for ${f.taskId}` : ""} at ${f.ts}${f.title ? `\nTitle: ${f.title}` : ""}\nClaim: ${f.claim}\nEvidence: ${f.evidence}${experimentText(f)}${proofText(f)}\nSources: ${f.sources.join(", ")}` +
 					vs
 						.filter((v) => v.findingId === f.id)
 						.map((v) => `\nCheck ${v.check}: ${v.verdict} (${v.by}) ${clip(v.rationale, 400)}`)
@@ -212,6 +218,11 @@ export function verifyTool(
 			if (p.check === "reproduce" && runs() < 1) {
 				throw new Error(
 					"A reproduce verdict (including inconclusive) needs your own python_run attempt in this session; another finding's rerun does not count. Rerun what the evidence specifies (fewer seeds or a smaller n is fine if you say so); record inconclusive only if your attempt shows the setup cannot be rebuilt.",
+				);
+			}
+			if (p.check === "proof" && runs() < 1) {
+				throw new Error(
+					"A proof verdict (including inconclusive) needs your own python_run counterexample search in this session, at the edges of the stated domain (boundaries of each regime assumption and limits such as h->0, r->inf, large d).",
 				);
 			}
 			if (p.check === "adversarial" && adversarialNeedsRun && runs() < 1) {
@@ -387,8 +398,8 @@ export function focusVerdictTool(topic: TopicPaths, focus: Focus, run: typeof ru
 			const narrowed = p.narrowedClaim
 				? appendFinding(topic.ledger, {
 						author: by,
-						// A narrowed gap is still a gap: no computation to rerun.
-						kind: loaded.get(target)?.kind ?? "insight",
+						// A narrowed gap is still a gap: no computation to rerun. A narrowed derivation has no proof of its own, so it is an insight.
+						kind: loaded.get(target)?.kind === "derivation" ? "insight" : (loaded.get(target)?.kind ?? "insight"),
 						title: p.narrowedTitle!,
 						claim: p.narrowedClaim,
 						evidence: p.evidence ?? p.summary,
