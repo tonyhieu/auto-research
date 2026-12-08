@@ -1,5 +1,5 @@
 // Repro bundle: export <harden key> [-o dir] [-l license] [--force] [--no-verify]
-// Packages harden/<key>/repro.py with pinned prep scripts, requirements and expected output (see export-spec.md).
+// Packages harden/<key>/repro.py with pinned prep scripts, requirements and expected output.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
